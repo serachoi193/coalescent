@@ -12,7 +12,14 @@
   - the root (node 2n-2) has all n samples below it
   - branch lengths sum to the total branch length computed from merge intervals (sum of k × interval)
   - for n = 4, samples 0 and 1 merge first with probability 1/6 (z-test, R = 20,000)
-- Next (next session): `place_mutations` in `coalescent/simulator.py`. Place Poisson(θ/2 × length) mutations per branch; each mutation's column is that branch's row of `branch_descendants`.
+- Done and tested: `place_mutations` (and so `simulate`). It draws Poisson(θ/2 × length) counts per branch, `np.repeat`s each branch's `branch_descendants` row that many times, and transposes to an (n, S) 0/1 matrix ((n, 0) if S = 0). Passing tests in `tests/test_mutations.py`:
+  - every column has between 1 and n-1 ones (n = 2, 4, 10, 50, 20 seeds, θ = 10)
+  - n = 10, θ = 10, R = 10,000: mean S matches θ × a1 (z-test, SE = sqrt(V[S]/R) with exact V[S])
+  - same runs: sample variance of S matches θ × a1 + θ^2 × a2 (z-test, SE = sqrt((m4 - s^4)/R), with m4 estimated from data because S is heavy-tailed)
+  - mutation test: dropping the /2 made both mean and variance tests fail (z = 210, 33); column tests still passed, as expected
+- Full suite: 329 tests pass.
+- Next (next session): summary statistics in `coalescent/stats.py` (`site_frequency_spectrum`, `segregating_sites`, `nucleotide_diversity`, `tajimas_d`), each with analytic tests.
+- Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
 
 ## Order of work
 1. Genealogy and mutations → haplotype matrix

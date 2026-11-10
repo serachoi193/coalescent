@@ -124,7 +124,11 @@ def place_mutations(genealogy, theta, rng=None):
     Returns an (n, S) array of 0s (ancestral) and 1s (derived), one column per
     segregating site.
     """
-    raise NotImplementedError
+    rng = np.random.default_rng(rng)
+    lengths = genealogy.branch_lengths
+    counts = rng.poisson(theta / 2 * lengths)
+    columns = np.repeat(genealogy.branch_descendants, counts, axis=0)
+    return columns.T.astype(int)
 
 
 def simulate(n, theta, bottleneck=None, rng=None):
