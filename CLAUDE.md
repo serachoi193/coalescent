@@ -3,7 +3,7 @@
 ## Proposal summary
 - **Question:** How do the severity, duration, and timing of a population bottleneck shape the site frequency spectrum (SFS) and Tajima's D, compared to a stable population?
 - **Model:** A backward-in-time coalescent for n samples. Uniformly random pairs of lineages merge after exponential waiting times, and those times speed up inside the bottleneck. Mutations are placed on branches as Poisson(θ/2 × length) under infinite sites, with θ = 4Nμ fixed. The bottleneck has three parameters: when it ended, how long it lasted, and its strength. Each run outputs an (n, S) 0/1 haplotype matrix, which gives the SFS, S, π, and Tajima's D.
-- **Checks:** Under constant size, compare the mean TMRCA, total branch length, mean/variance of S, and each SFS class against exact values using z-scores, and check that mean D ≈ 0. A no-effect bottleneck should reproduce the baseline. With an active bottleneck, E[π] for n = 2 should match its exact formula. Independently, compare against msprime with KS tests (TMRCA, D) and chi-square tests (SFS).
+- **Checks:** Under constant size, compare the mean TMRCA, total branch length, mean/variance of S, and each SFS class against exact values using z-scores, and check that mean D ≈ 0 (it is about -0.07 at n = 10, see Status). A no-effect bottleneck should reproduce the baseline. With an active bottleneck, E[π] for n = 2 should match its exact formula. Independently, compare against msprime with KS tests (TMRCA, D) and chi-square tests (SFS).
 
 ## Status
 - Done and tested: `simulate_waiting_times` (TMRCA test for n = 2, 10, 50). It shares `_coalescence_wait` with `simulate_genealogy`.
@@ -17,8 +17,20 @@
   - n = 10, θ = 10, R = 10,000: mean S matches θ × a1 (z-test, SE = sqrt(V[S]/R) with exact V[S])
   - same runs: sample variance of S matches θ × a1 + θ^2 × a2 (z-test, SE = sqrt((m4 - s^4)/R), with m4 estimated from data because S is heavy-tailed)
   - mutation test: dropping the /2 made both mean and variance tests fail (z = 210, 33); column tests still passed, as expected
-- Full suite: 329 tests pass.
-- Next (next session): summary statistics in `coalescent/stats.py` (`site_frequency_spectrum`, `segregating_sites`, `nucleotide_diversity`, `tajimas_d`), each with analytic tests.
+- Done and tested: summary statistics in `coalescent/stats.py`. Each takes an (n, S) 0/1 matrix and starts from the per-column derived counts (`matrix.sum(axis=0)`):
+  - `site_frequency_spectrum`: unfolded, length n-1, via `np.bincount(counts, minlength=n+1)[1:n]` (all-0 and all-1 columns are dropped)
+  - `segregating_sites`: S = SFS sum (counts only columns with 1 to n-1 ones)
+  - `nucleotide_diversity`: sum of i(n-i) / C(n,2) over sites (per-site shortcut, equal to the mean pairwise difference)
+  - `wattersons_theta`: S / a1
+  - `tajimas_d`: (π - θ_W) / sqrt(e1 S + e2 S(S-1)), reusing `nucleotide_diversity` and `wattersons_theta`; returns NaN when S = 0 or n < 3 (D is 0/0 at n = 2)
+- Passing tests in `tests/test_stats.py`:
+  - hand-worked 4×3 matrix (rows 101, 001, 011, 000): SFS = [2, 0, 1], S = 3, π = 1.5, θ_W = 18/11, D = (-3/22)/sqrt(336/10285) ≈ -0.7545
+  - n = 10, θ = 10, R = 10,000, seed 2026: each SFS class mean matches θ/i (SE from the sample SD), mean π matches θ (exact V[π] = b1 θ + b2 θ^2), mean θ_W matches θ (exact V[θ_W] = V[S]/a1^2). All |z| < 1.7.
+  - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
+- Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
+- Full suite: 341 tests pass.
+- Next (next session): msprime comparison (step 3). msprime is not installed in `.venv` yet. Plan: KS tests on TMRCA and D, chi-square on the SFS. Use ploidy and population size so that time units and θ = 4Nμ match ours. This should also confirm the slightly negative mean D.
+- Possible extra stats tests: adding all-0/all-1 columns changes nothing; π matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D), since D is only checked by the one hand-worked test.
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
 
 ## Order of work
