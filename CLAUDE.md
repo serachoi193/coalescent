@@ -3,7 +3,7 @@
 ## Proposal summary
 - **Question:** How do the severity, duration, and timing of a population bottleneck shape the site frequency spectrum (SFS) and Tajima's D, compared to a stable population?
 - **Model:** A backward-in-time coalescent for n samples. Uniformly random pairs of lineages merge after exponential waiting times, and those times speed up inside the bottleneck. Mutations are placed on branches as Poisson(θ/2 × length) under infinite sites, with θ = 4Nμ fixed. The bottleneck has three parameters: when it ended, how long it lasted, and its strength. Each run outputs an (n, S) 0/1 haplotype matrix, which gives the SFS, S, π, and Tajima's D.
-- **Checks:** Under constant size, compare the mean TMRCA, total branch length, mean/variance of S, and each SFS class against exact values using z-scores, and check that mean D ≈ 0 (it is about -0.07 at n = 10, see Status). A no-effect bottleneck should reproduce the baseline. With an active bottleneck, E[π] for n = 2 should match its exact formula. Independently, compare against msprime with KS tests (TMRCA, D) and chi-square tests (SFS).
+- **Checks:** Under constant size, compare the mean TMRCA, total branch length, mean/variance of S, and each SFS class against exact values using z-scores. Mean D is not exactly 0 (about -0.07 at n = 10, see Status), so D is checked against msprime, not z-tested against 0. A no-effect bottleneck should reproduce the baseline. With an active bottleneck, E[π] for n = 2 should match its exact formula. Independently, compare against msprime with KS tests (TMRCA, total branch length, D), a chi-square statistic on the pooled SFS with a permutation p-value, and z-tests (S, pi, theta_W); compare our stats with tskit's on the same data.
 
 ## Status
 - Done and tested: `simulate_waiting_times` (TMRCA test for n = 2, 10, 50). It shares `_coalescence_wait` with `simulate_genealogy`.
@@ -28,16 +28,56 @@
   - n = 10, θ = 10, R = 10,000, seed 2026: each SFS class mean matches θ/i (SE from the sample SD), mean π matches θ (exact V[π] = b1 θ + b2 θ^2), mean θ_W matches θ (exact V[θ_W] = V[S]/a1^2). All |z| < 1.7.
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
-- Full suite: 341 tests pass.
-- Next (next session): msprime comparison (step 3). msprime is not installed in `.venv` yet. Plan: KS tests on TMRCA and D, chi-square on the SFS. Use ploidy and population size so that time units and θ = 4Nμ match ours. This should also confirm the slightly negative mean D.
-- Possible extra stats tests: adding all-0/all-1 columns changes nothing; π matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D), since D is only checked by the one hand-worked test.
+- `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
+- Full suite: 484 tests pass (about 33 s; the msprime comparison takes about 16 s).
+
+## msprime comparison (step 3): done
+msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
+
+**Unit conversion** (`coalescent/reference.py`). msprime: time in generations, pair merge rate 1/(pN) per generation (p = ploidy, N = population size), mutation rate mu per base per generation over L bases. So t_ours = t_gen / (pN) and theta = 2pNmuL, i.e. mu = theta / (2pNL) (theta = 4NmuL only when p = 2). We use p = 1, N = 1, L = 1 (pN = 1, mu = theta/2), recombination_rate 0 (one tree), `discrete_genome=False` (infinite sites), `BinaryMutationModel` (0/1 alleles). `msprime_tree_sequence(n, theta, rng)` returns the tree sequence; `msprime_replicate` returns (tmrca, total_branch_length, (n, S) 0/1 matrix) in our units. Two msprime seeds are drawn from our rng.
+
+**Three independent checks, all passing:**
+1. Conversion vs exact values (`tests/test_reference.py`): format (n = 2, 4, 10, 50: n rows, 0/1, column sums 1..n-1; (n, 0) when theta = 0; same seed, same result). n = 10, theta = 10, R = 5,000: mean TMRCA, total branch length, S match theory (z = 0.01, -0.24, -0.19). n = 2, R = 10,000: mean TMRCA 0.992 vs 1 (z = -0.76).
+2. Ours vs msprime (`coalescent/compare.py`, `tests/test_msprime_comparison.py`; table via `.venv/bin/python -m coalescent.compare`). n = 10, theta = 10, R = 10,000 each, seeds 101 (ours) and 202 (msprime), pass if p > 0.001:
+
+   | statistic | test | ours | msprime | p |
+   |---|---|---|---|---|
+   | TMRCA | KS | 1.801 | 1.806 | 0.25 |
+   | total branch length | KS | 5.671 | 5.656 | 0.076 |
+   | Tajima's D | KS | -0.072 | -0.060 | 0.12 |
+   | pooled SFS | chi-sq, permutation p | | | 0.26 |
+   | S | z | 28.38 | 28.19 | 0.30 |
+   | pi | z | 10.03 | 10.01 | 0.85 |
+   | theta_W | z | 10.03 | 9.96 | 0.30 |
+
+   msprime confirms the slightly negative mean D. theta_W = S/a1, so its z-test duplicates S (identical z).
+3. Our stats vs tskit on the same msprime data (`tests/test_tskit_stats.py`, n = 4, 10, 50, seeds 0-9): `tajimas_d` = `ts.Tajimas_D()`, `nucleotide_diversity` = `ts.diversity(span_normalise=False)`, SFS = `ts.allele_frequency_spectrum(polarised=True, span_normalise=False)[1:n]`, all to 1e-10 (observed about 1e-15). S = 0 (seed 3, n = 4): both D are NaN. Tajimas_D has no span_normalise (ratio, L cancels).
+
+**Mutation tests** (all broken versions were restored afterwards):
+- mutation rate theta/(4pNL): S, pi, theta_W fail (z = 94, 79, 94); D KS p = 0.004 (passes; D depends only weakly on theta); TMRCA, branch length, SFS pass.
+- TIME_SCALE = 2pN: TMRCA and branch length fail (p ~ 0), plus the time tests in `test_reference.py`; mutation stats pass (only the reported times were wrong).
+- our waiting times x 1.05: TMRCA, branch length, S, pi, theta_W fail; D and SFS pass (time scaling does not change tree shape).
+- always merging the two newest lineages: D, SFS, pi fail; TMRCA, branch length, S, theta_W pass (waiting times unchanged).
+- b2's 9 changed to 8 in `tajimas_d`: differs from tskit by 0.37, 0.038, 0.026 (n = 4, 10, 50).
+- So time stats catch length errors, D and SFS catch shape errors; both groups are needed.
+
+**Findings:**
+- The textbook chi-square p-value on pooled SFS counts is invalid: sites in one replicate share a tree, so pooled counts are overdispersed (ours vs ours gave p from 2e-5 to 4e-19). Fix: keep the chi-square statistic, get p by shuffling whole replicates between groups (`sfs_permutation_test`, 4,999 permutations). Ours vs ours then gave p = 0.16.
+- For n = 3, D is always 0/0 (pi = theta_W exactly, c1 = c2 = 0). `tajimas_d` returns NaN there only via a RuntimeWarning (guard is n < 3); tskit also gives NaN. Possible fix: guard n < 4 and update the docstring.
+- D shifts a little with theta (2x theta gave KS p = 0.004), so compare bottleneck runs to a constant-size baseline with the same theta.
+
+## Next: bottleneck (step 4)
+- `Bottleneck` dataclass already exists in `simulator.py` (fields `t_end`, `duration`, `strength`); `tests/test_setup.py` checks it stores them. `simulate_genealogy` still raises `NotImplementedError` if given one.
+- Inside the bottleneck (t_end to t_end + duration, backward in time) the rate with k lineages is k(k-1)/2 / strength. `_coalescence_wait` needs to handle a wait that crosses a boundary.
+- Checks from the proposal: strength = 1 (no effect) reproduces the constant-size baseline; with an active bottleneck, E[pi] for n = 2 matches its exact formula. msprime can also simulate the same bottleneck (a population size change in `msprime.Demography`), so the comparison in `compare.py` can be reused.
+- Possible extra stats tests: adding all-0/all-1 columns changes nothing; pi matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D).
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
 
 ## Order of work
-1. Genealogy and mutations → haplotype matrix
-2. Summary statistics (`coalescent/stats.py`)
-3. msprime comparison
-4. Bottleneck
+1. Genealogy and mutations → haplotype matrix (done)
+2. Summary statistics (`coalescent/stats.py`) (done)
+3. msprime comparison (done)
+4. Bottleneck (next)
 5. Parameter sweep
 6. Web app
 

@@ -6,12 +6,14 @@ from coalescent.simulator import Bottleneck
 
 def test_scientific_stack_imports():
     import matplotlib
+    import msprime
     import numpy
     import scipy
 
     assert numpy.__version__
     assert scipy.__version__
     assert matplotlib.__version__
+    assert msprime.__version__
 
 
 def test_package_modules_import():
