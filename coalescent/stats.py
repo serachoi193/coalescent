@@ -60,12 +60,13 @@ def tajimas_d(matrix):
 
         D = (pi - theta_W) / sqrt(e1 * S + e2 * S(S-1))
 
-    Returns NaN when S = 0 or n = 2, where D is 0/0 (for n = 2, pi = theta_W = S
-    always and the constants c1, c2 are both 0).
+    Returns NaN when S = 0 or n < 4, where D is 0/0. For n = 2 and n = 3, every
+    segregating site adds the same amount to pi, so pi = theta_W exactly (both
+    are S for n = 2, both 2S/3 for n = 3), and the constants c1, c2 are both 0.
     """
     n = np.asarray(matrix).shape[0]
     S = segregating_sites(matrix)
-    if S == 0 or n < 3:
+    if S == 0 or n < 4:
         return np.nan
 
     a1, a2 = _harmonic_sums(n)

@@ -22,14 +22,14 @@
   - `segregating_sites`: S = SFS sum (counts only columns with 1 to n-1 ones)
   - `nucleotide_diversity`: sum of i(n-i) / C(n,2) over sites (per-site shortcut, equal to the mean pairwise difference)
   - `wattersons_theta`: S / a1
-  - `tajimas_d`: (π - θ_W) / sqrt(e1 S + e2 S(S-1)), reusing `nucleotide_diversity` and `wattersons_theta`; returns NaN when S = 0 or n < 3 (D is 0/0 at n = 2)
+  - `tajimas_d`: (π - θ_W) / sqrt(e1 S + e2 S(S-1)), reusing `nucleotide_diversity` and `wattersons_theta`; returns NaN when S = 0 or n < 4 (D is 0/0 at n = 2 and 3)
 - Passing tests in `tests/test_stats.py`:
   - hand-worked 4×3 matrix (rows 101, 001, 011, 000): SFS = [2, 0, 1], S = 3, π = 1.5, θ_W = 18/11, D = (-3/22)/sqrt(336/10285) ≈ -0.7545
   - n = 10, θ = 10, R = 10,000, seed 2026: each SFS class mean matches θ/i (SE from the sample SD), mean π matches θ (exact V[π] = b1 θ + b2 θ^2), mean θ_W matches θ (exact V[θ_W] = V[S]/a1^2). All |z| < 1.7.
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
 - `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
-- Full suite: 484 tests pass (about 33 s; the msprime comparison takes about 16 s).
+- Full suite: 487 tests pass (about 33 s; the msprime comparison takes about 16 s).
 
 ## msprime comparison (step 3): done
 msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
@@ -63,7 +63,7 @@ msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.
 
 **Findings:**
 - The textbook chi-square p-value on pooled SFS counts is invalid: sites in one replicate share a tree, so pooled counts are overdispersed (ours vs ours gave p from 2e-5 to 4e-19). Fix: keep the chi-square statistic, get p by shuffling whole replicates between groups (`sfs_permutation_test`, 4,999 permutations). Ours vs ours then gave p = 0.16.
-- For n = 3, D is always 0/0 (pi = theta_W exactly, c1 = c2 = 0). `tajimas_d` returns NaN there only via a RuntimeWarning (guard is n < 3); tskit also gives NaN. Possible fix: guard n < 4 and update the docstring.
+- For n = 3, D is always 0/0 (pi = theta_W = 2S/3 exactly, c1 = c2 = 0); tskit also gives NaN. Fixed: guard is now n < 4, and `test_tajimas_d_is_nan_for_n_3` (warnings as errors) checks that NaN comes from the guard, not a RuntimeWarning.
 - D shifts a little with theta (2x theta gave KS p = 0.004), so compare bottleneck runs to a constant-size baseline with the same theta.
 
 ## Next: bottleneck (step 4)

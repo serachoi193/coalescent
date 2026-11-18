@@ -40,6 +40,28 @@ def test_hand_worked_4x3_example():
     assert tajimas_d(EXAMPLE_4x3) == pytest.approx((-3 / 22) / np.sqrt(336 / 10285))  # -0.754...
 
 
+@pytest.mark.filterwarnings("error")  # NaN must come from the guard, not from a 0/0 RuntimeWarning
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        [[1], [0], [0]],  # one singleton
+        [[1], [1], [0]],  # one doubleton
+        [[1, 0, 1], [0, 1, 1], [0, 0, 0]],  # singletons and a doubleton
+    ],
+)
+def test_tajimas_d_is_nan_for_n_3(matrix):
+    """For n = 3, D is 0/0 for every matrix.
+
+    Every segregating site has count 1 or 2, and i(n-i) = 2 for both, so each
+    site adds 2/3 to pi and pi = 2S/3. With a1 = 3/2, theta_W = 2S/3 too, so
+    the numerator is 0. The constants are 0 as well: c1 = 2/3 - 2/3 = 0 and
+    c2 = 5/9 - 10/9 + 5/9 = 0, so the denominator is 0.
+    """
+    matrix = np.array(matrix)
+    assert nucleotide_diversity(matrix) == pytest.approx(wattersons_theta(matrix))
+    assert np.isnan(tajimas_d(matrix))
+
+
 # ---------------------------------------------------------------------------
 # Simulation checks under constant size: n = 10, theta = 10, R = 10,000 replicates.
 #   E[xi_i]    = theta / i              (each SFS class, i = 1..n-1)
