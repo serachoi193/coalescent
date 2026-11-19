@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from coalescent.simulator import Bottleneck, simulate_genealogy, simulate_waiting_times
+from coalescent.simulator import Bottleneck, simulate, simulate_genealogy, simulate_waiting_times
+from coalescent.stats import nucleotide_diversity, segregating_sites
 
 
 @pytest.mark.parametrize(
@@ -52,6 +53,12 @@ def test_invalid_parameters_raise(t_end, duration, lam, bad):
 
 R = 20_000
 
+# This file runs 52 z-checks. At |z| < 3 (0.27% false alarms each) about 13% of
+# full runs would fail somewhere by chance (seen: z = -3.31 at seed 11, chance;
+# 20 seeds gave mean z 0.07, SD 1.11). |z| < 4 is about 0.006% per check, about
+# 0.3% for the file; every recorded mutant failed with |z| >= 5.7.
+Z_MAX = 4
+
 
 def run_waiting_times(n, bottleneck, rng):
     return simulate_waiting_times(n, bottleneck, rng)
@@ -62,23 +69,8 @@ def run_genealogy(n, bottleneck, rng):
     return genealogy.tmrca, genealogy.branch_lengths.sum()
 
 
-# The genealogy cases are expected to fail until simulate_genealogy takes a
-# bottleneck. strict=True: once they pass, pytest reports XPASS as a failure,
-# so this marker must be removed then.
 both_simulators = pytest.mark.parametrize(
-    "simulate_times",
-    [
-        pytest.param(run_waiting_times, id="waiting_times"),
-        pytest.param(
-            run_genealogy,
-            id="genealogy",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=NotImplementedError,
-                reason="simulate_genealogy does not take a bottleneck yet",
-            ),
-        ),
-    ],
+    "simulate_times", [run_waiting_times, run_genealogy], ids=["waiting_times", "genealogy"]
 )
 
 
@@ -124,7 +116,7 @@ def test_n2_mean_tmrca_matches_exact_formula(simulate_times, bottleneck):
     tmrcas = [simulate_times(2, bottleneck, rng)[0] for _ in range(R)]
     expected = expected_t2(bottleneck)
     z = z_score(tmrcas, expected)
-    assert abs(z) < 3, f"{bottleneck}: mean {np.mean(tmrcas):.4f}, expected {expected:.4f}, z={z:.2f}"
+    assert abs(z) < Z_MAX, f"{bottleneck}: mean {np.mean(tmrcas):.4f}, expected {expected:.4f}, z={z:.2f}"
 
 
 @both_simulators
@@ -143,8 +135,8 @@ def test_no_effect_bottleneck_matches_constant_size(simulate_times, bottleneck):
     a1 = np.sum(1 / np.arange(1, n))
     z_tmrca = z_score(results[:, 0], 2 * (1 - 1 / n))
     z_length = z_score(results[:, 1], 2 * a1)
-    assert abs(z_tmrca) < 3, f"TMRCA mean {results[:, 0].mean():.4f}, z={z_tmrca:.2f}"
-    assert abs(z_length) < 3, f"total branch length mean {results[:, 1].mean():.4f}, z={z_length:.2f}"
+    assert abs(z_tmrca) < Z_MAX, f"TMRCA mean {results[:, 0].mean():.4f}, z={z_tmrca:.2f}"
+    assert abs(z_length) < Z_MAX, f"total branch length mean {results[:, 1].mean():.4f}, z={z_length:.2f}"
 
 
 @both_simulators
@@ -187,12 +179,12 @@ def test_n2_pass_through_probability(simulate_times, bottleneck):
     }
     for region, p in expected.items():
         z = (observed[region] - p) / math.sqrt(p * (1 - p) / R)
-        assert abs(z) < 3, f"{bottleneck} {region}: observed {observed[region]:.4f}, expected {p:.4f}, z={z:.2f}"
+        assert abs(z) < Z_MAX, f"{bottleneck} {region}: observed {observed[region]:.4f}, expected {p:.4f}, z={z:.2f}"
 
     extra = tmrcas[tmrcas >= a + d] - (a + d)
     assert len(extra) >= 50, f"only {len(extra)} pairs passed through"
     z = z_score(extra, 1.0)
-    assert abs(z) < 3, f"{bottleneck}: mean time after exit {extra.mean():.4f} (n = {len(extra)}), expected 1, z={z:.2f}"
+    assert abs(z) < Z_MAX, f"{bottleneck}: mean time after exit {extra.mean():.4f} (n = {len(extra)}), expected 1, z={z:.2f}"
 
 
 def test_no_bottleneck_keeps_constant_size_draws():
@@ -202,3 +194,60 @@ def test_no_bottleneck_keeps_constant_size_draws():
     """
     result = simulate_waiting_times(10, rng=np.random.default_rng(1))
     assert result == (0.7261396258647869, 3.862863342662023)
+
+
+# ---------------------------------------------------------------------------
+# Full simulator (genealogy + mutations) with a bottleneck
+# ---------------------------------------------------------------------------
+
+THETA = 10.0
+
+
+@pytest.mark.parametrize(
+    "bottleneck",
+    [
+        Bottleneck(t_end=0.2, duration=0.3, lam=1.0),  # lam 1
+        Bottleneck(t_end=0.2, duration=0.0, lam=100.0),  # zero duration
+    ],
+)
+def test_no_effect_bottleneck_reproduces_constant_size_s_and_pi(bottleneck):
+    """n = 10, theta = 10, R = 10,000: exact constant-size results, with exact SEs.
+
+    E[S]  = theta a1,  V[S]  = theta a1 + theta^2 a2           (Watterson 1975)
+    E[pi] = theta,     V[pi] = b1 theta + b2 theta^2           (Tajima 1983)
+    """
+    n, reps = 10, 10_000
+    rng = np.random.default_rng(31)
+    matrices = [simulate(n, THETA, bottleneck, rng) for _ in range(reps)]
+    s_values = np.array([segregating_sites(m) for m in matrices])
+    pi_values = np.array([nucleotide_diversity(m) for m in matrices])
+
+    i = np.arange(1, n)
+    a1, a2 = np.sum(1 / i), np.sum(1 / i**2)
+    b1 = (n + 1) / (3 * (n - 1))
+    b2 = 2 * (n**2 + n + 3) / (9 * n * (n - 1))
+
+    z_s = (s_values.mean() - THETA * a1) / np.sqrt((THETA * a1 + THETA**2 * a2) / reps)
+    z_pi = (pi_values.mean() - THETA) / np.sqrt((b1 * THETA + b2 * THETA**2) / reps)
+    assert abs(z_s) < Z_MAX, f"mean S {s_values.mean():.3f}, expected {THETA * a1:.3f}, z={z_s:.2f}"
+    assert abs(z_pi) < Z_MAX, f"mean pi {pi_values.mean():.3f}, expected {THETA:.3f}, z={z_pi:.2f}"
+
+
+@pytest.mark.parametrize(
+    "bottleneck",
+    [
+        Bottleneck(t_end=0.1, duration=0.05, lam=10.0),  # short: E[T2] = 0.68
+        Bottleneck(t_end=0.2, duration=0.3, lam=10.0),  # typical
+        Bottleneck(t_end=0.5, duration=1.0, lam=100.0),  # severe
+        Bottleneck(t_end=0.2, duration=0.5, lam=0.2),  # expansion
+    ],
+)
+def test_n2_pi_matches_theta_times_expected_t2(bottleneck):
+    """n = 2: both branches have length T2, so mutations ~ Poisson(theta/2 * 2 T2) and
+    every site differs in the one pair: E[pi] = theta E[T2]. SE from the sample SD.
+    """
+    rng = np.random.default_rng(41)
+    pi_values = np.array([nucleotide_diversity(simulate(2, THETA, bottleneck, rng)) for _ in range(R)])
+    expected = THETA * expected_t2(bottleneck)
+    z = z_score(pi_values, expected)
+    assert abs(z) < Z_MAX, f"{bottleneck}: mean pi {pi_values.mean():.4f}, expected {expected:.4f}, z={z:.2f}"

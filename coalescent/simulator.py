@@ -135,13 +135,13 @@ def simulate_waiting_times(n, bottleneck=None, rng=None):
 
 
 def simulate_genealogy(n, bottleneck=None, rng=None):
-    """Simulate the genealogy of n sampled sequences under constant population size.
+    """Simulate the genealogy of n sampled sequences, with an optional bottleneck.
 
     At each step a uniformly random pair of active lineages merges into a new node.
+    The bottleneck changes only the waiting times (via _coalescence_wait, starting
+    from the current time t), not which pair merges.
     Returns a Genealogy (branch lengths and the samples below each branch).
     """
-    if bottleneck is not None:
-        raise NotImplementedError("bottleneck not supported yet")
     rng = np.random.default_rng(rng)
 
     num_nodes = 2 * n - 1
@@ -154,7 +154,7 @@ def simulate_genealogy(n, bottleneck=None, rng=None):
     t = 0.0
     for new_node in range(n, num_nodes):
         k = len(active)
-        t += _coalescence_wait(k, rng)
+        t += _coalescence_wait(k, rng, t, bottleneck)
 
         i, j = rng.choice(k, size=2, replace=False)
         a, b = active[i], active[j]
