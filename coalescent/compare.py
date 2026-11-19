@@ -1,4 +1,4 @@
-"""Compare our simulator against msprime under constant size.
+"""Compare our simulator against msprime, under constant size or with a bottleneck.
 
 Run as a script for a results table:
     .venv/bin/python -m coalescent.compare
@@ -18,20 +18,20 @@ from coalescent.stats import (
 )
 
 
-def our_replicate(n, theta, rng):
+def our_replicate(n, theta, rng, bottleneck=None):
     """One run of our simulator, returned in the same form as msprime_replicate."""
-    genealogy = simulate_genealogy(n, rng=rng)
+    genealogy = simulate_genealogy(n, bottleneck, rng=rng)
     matrix = place_mutations(genealogy, theta, rng=rng)
     return genealogy.tmrca, genealogy.branch_lengths.sum(), matrix
 
 
-def collect(replicate, n, theta, R, seed):
+def collect(replicate, n, theta, R, seed, bottleneck=None):
     """Run R replicates and return per-replicate summaries as arrays."""
     rng = np.random.default_rng(seed)
     out = {k: np.empty(R) for k in ("tmrca", "total_length", "S", "pi", "theta_w", "D")}
     out["sfs"] = np.empty((R, n - 1))
     for r in range(R):
-        tmrca, total_length, matrix = replicate(n, theta, rng=rng)
+        tmrca, total_length, matrix = replicate(n, theta, rng=rng, bottleneck=bottleneck)
         out["tmrca"][r] = tmrca
         out["total_length"][r] = total_length
         out["S"][r] = segregating_sites(matrix)

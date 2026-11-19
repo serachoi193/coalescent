@@ -29,7 +29,7 @@
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
 - `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
-- Full suite: 533 tests pass (about 40 s; the msprime comparison takes about 16 s).
+- Full suite: 551 tests pass (about 90 s; the two msprime comparisons take about 16 s and 50 s).
 
 ## msprime comparison (step 3): done
 msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
@@ -66,23 +66,66 @@ msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.
 - For n = 3, D is always 0/0 (pi = theta_W = 2S/3 exactly, c1 = c2 = 0); tskit also gives NaN. Fixed: guard is now n < 4, and `test_tajimas_d_is_nan_for_n_3` (warnings as errors) checks that NaN comes from the guard, not a RuntimeWarning.
 - D shifts a little with theta (2x theta gave KS p = 0.004), so compare bottleneck runs to a constant-size baseline with the same theta.
 
-## Next: bottleneck (step 4)
-- Done and tested: `simulate_genealogy(n, bottleneck=None, rng=None)` (and so `simulate`) takes a bottleneck: the loop calls `_coalescence_wait(k, rng, t, bottleneck)` with the current time t. Pair choice unchanged. Tests in `tests/test_bottleneck.py`: n = 10, theta = 10, R = 10,000, lam = 1 and d = 0: mean S 28.21, 28.18 vs theta a1 = 28.29 (z = -0.61, -0.79), mean pi 9.93, 9.95 vs 10 (z = -1.21, -0.95), exact SEs. n = 2, R = 20,000: mean pi = theta E[T2] for 4 bottlenecks (6.809 vs 6.796 for t_end 0.1, d 0.05, lam 10; all |z| <= 2.05).
-- `tests/test_bottleneck.py` uses Z_MAX = 4 (52 z-checks; at 3, about 13% of full runs would fail by chance). Seen: genealogy pass-through z = -3.31 at seed 11; 20 seeds gave mean z 0.07, SD 1.11, so chance.
-- GAP: passing t = 0 every time in `simulate_genealogy` (mutant) still passes all 533 tests: active-bottleneck tests are n = 2 (one merge, t = 0 anyway) and n = 10 tests are no-effect. Mean TMRCA n = 10, t_end 0.1, d 0.05, lam 10: 1.17 (mutant) vs 1.36 (correct). Needs an n > 2 active-bottleneck check (exact via time change: TMRCA_b = L^-1(T_const), L(t) = integrated rate multiplier; or msprime).
-- `Bottleneck` dataclass in `simulator.py` (fields `t_end`, `duration`, `lam`). lam = λ = N0 / N_b, matching the proposal, sweep and report (> 0; > 1 bottleneck, 1 no change, < 1 expansion; rate inside = lam k(k-1)/2); theta refers to N0. Renamed from `strength` (= N_b / N0) so nothing needs converting. `__post_init__` raises ValueError unless all three are finite, t_end >= 0, duration >= 0, lam > 0 (`tests/test_bottleneck.py`, 16 cases). `simulate_genealogy` still raises `NotImplementedError` if given one.
-- Done and tested: `_coalescence_wait(k, rng, t=0.0, bottleneck=None)` and `simulate_waiting_times(n, bottleneck=None, rng=None)`. Boundary loop: draw at the current rate; if the merge would cross the next boundary (t_end, then t_end + duration, then inf), move to the boundary and redraw (memoryless). bottleneck=None makes exactly one draw (same numbers as before). Tests in `tests/test_bottleneck.py`: n = 2 mean T2 vs exact E[T2] = (1 - e^(-a)) + e^(-a)(1 - e^(-lam d))/lam + e^(-a - lam d) for 5 scenarios (R = 20,000, |z| < 1.3); n = 10 lam 1 and duration 0 match TMRCA 1.8 and branch length 2 a1. Mutation tests: no redraw at boundaries (z up to 99; the case starting at t_end = 0 alone did not catch it, z = 0.65), using 1/lam in place of lam (z up to 276; run when the field was strength). Gotcha: after a same-size mutant edit, delete `coalescent/__pycache__` or Python may run the stale mutant. `simulate_genealogy` not yet threaded: the time tests in `tests/test_bottleneck.py` run on both simulators (`both_simulators`), and both pass (the xfail marker was removed once `simulate_genealogy` took a bottleneck). Added: hand check E[T2](t_end 0.1, d 0.05, lam 10) = 0.6796 (sim 0.6765, z = -0.49); n = 2 pass-through test, fractions merging before / inside / after vs 1 - e^(-a), e^(-a)(1 - e^(-lam d)), e^(-a - lam d) (binomial z, |z| < 2), plus mean of T2 - (a + d) among pairs that passed = 1 (Exp(1) after the exit, memoryless; observed 1.005, 0.997, 1.168 with 10,841 / 13,382 / 115 pairs).
-- Mutation test, one-boundary loop (after one crossing, accept the next draw even if it crosses a second boundary; so a pair entering the bottleneck stays at rate lam forever). Mean T2 fails for 4 of 6 cases (z = -671, -40, -89, +86); passes for t_end = 0 (the only crossing is the exit, which is handled) and lam = 100, d = 1 (no pair survives to the exit). No-effect tests pass (expected). The before/inside/after fractions alone did NOT catch it: a pair still passes with probability e^(-lam d), so every fraction is right; only the timing after the exit is wrong. Adding the conditional mean after the exit caught it in all 3 cases (mean 0.099, 0.494, 0.106 vs 1; z = -959, -119, -102). Lesson: test when merges happen after a boundary, not only whether pairs cross it.
-- Checks from the proposal: lam = 1 (no effect) reproduces the constant-size baseline; with an active bottleneck, E[pi] for n = 2 matches its exact formula. msprime can also simulate the same bottleneck (a population size change in `msprime.Demography`), so the comparison in `compare.py` can be reused.
+## Bottleneck (step 4): done
+Tests: `tests/test_bottleneck.py` (parameters, waiting times, genealogy, full simulator), `tests/test_msprime_bottleneck.py` (msprime).
+
+**Parameters.** `Bottleneck(t_end, duration, lam)` in `simulator.py`. lam = λ = N0 / N_b, as in the proposal, sweep and report (> 1 bottleneck, 1 no change, < 1 expansion; rate inside = lam k(k-1)/2). Renamed from `strength` (= N_b / N0) so nothing needs converting. theta refers to N0. `__post_init__` raises ValueError unless all are finite, t_end >= 0, duration >= 0, lam > 0 (16 cases).
+
+**Boundary loop.** `_coalescence_wait(k, rng, t=0.0, bottleneck=None)`: draw at the current rate; if the merge would cross the next boundary (t_end, then t_end + duration, then inf), move to the boundary and redraw (exact by memorylessness). At most 3 draws. bottleneck=None makes exactly one draw (same numbers as before; pinned by a test against values from commit b128a75). `simulate_waiting_times(n, bottleneck=None, rng=None)` and `simulate_genealogy(n, bottleneck=None, rng=None)` pass the current time as t; pair choice is unchanged; `simulate` passes the bottleneck through.
+
+**Checks (all passing; `test_bottleneck.py` uses Z_MAX = 4, see below):**
+- Exact E[T2] = (1 - e^(-a)) + e^(-a)(1 - e^(-lam d))/lam + e^(-a - lam d) (a = t_end, d = duration). Hand value pinned: 0.6796 for t_end 0.1, d 0.05, lam 10; lam = 1 gives 1.
+- n = 2 mean TMRCA vs E[T2], 6 bottlenecks (short, typical, starting at present, mild, severe, expansion), both simulators, R = 20,000 (e.g. 0.6765 vs 0.6796, z = -0.49).
+- n = 2 pass-through: fractions merging before / inside / after vs 1 - e^(-a), e^(-a)(1 - e^(-lam d)), e^(-a - lam d), plus mean of T2 - (a + d) among pairs that passed = 1 (observed 1.005, 0.997, 1.168).
+- No effect (lam = 1, d = 0), n = 10: TMRCA 1.8, branch length 2 a1, both simulators; mean S 28.21, 28.18 vs theta a1 = 28.29, mean pi 9.93, 9.95 vs 10 (theta = 10, R = 10,000, exact SEs).
+- n = 2 full simulator: mean pi = theta E[T2] for 4 bottlenecks (6.809 vs 6.796 for 0.1, 0.05, 10; all |z| <= 2.05).
+- msprime conversion alone (`reference.py`, `msprime_demography`): size N / lam from t_end * pN to (t_end + d) * pN generations; msprime n = 2 mean T2 matches E[T2] for 4 bottlenecks (|z| <= 1.65).
+- Ours vs msprime, n = 10, theta = 10, R = 10,000, seeds 101 / 202, same 7 tests as constant size, p > 0.001:
+
+  | | mild (0.1, 0.05, lam 10) ours / ms | p | severe (0.1, 0.2, lam 100) ours / ms | p |
+  |---|---|---|---|---|
+  | TMRCA (KS) | 1.353 / 1.347 | 0.80 | 0.117 / 0.117 | 0.37 |
+  | branch length (KS) | 3.742 / 3.732 | 0.58 | 0.876 / 0.873 | 0.0055 |
+  | D (KS) | -0.079 / -0.087 | 0.70 | -1.227 / -1.220 | 0.32 |
+  | SFS (chi-sq, perm.) | | 0.71 | | 0.49 |
+  | S (z) | 18.78 / 18.67 | 0.54 | 4.43 / 4.36 | 0.029 |
+  | pi (z) | 6.82 / 6.74 | 0.31 | 1.05 / 1.04 | 0.076 |
+
+  Severe branch length p = 0.0055 checked: 4 more seed pairs flipped direction (z = -1.71 to +0.56); R = 50,000 each gave KS p = 0.51, quantiles equal to about 0.001. Chance.
+
+**Mutation tests (all restored):**
+- no redraw at boundaries: z up to 99. The t_end = 0 case alone did not catch it (z = 0.65; its only crossing is the exit).
+- 1/lam in place of lam: z up to 276.
+- one-boundary loop (stuck at rate lam after entering): mean T2 fails (z = -671 to +86). The before/inside/after fractions alone did NOT catch it (a pair still passes with probability e^(-lam d)); the mean time after the exit did (0.099, 0.494, 0.106 vs 1). Lesson: test when merges happen after a boundary, not only whether pairs cross it.
+- t = 0 passed every time in `simulate_genealogy`: passed all 533 tests before the msprime bottleneck comparison (active-bottleneck tests were n = 2, n = 10 tests were no-effect; a test only catches a bug that changes what it measures). Mean TMRCA n = 10 (0.1, 0.05, 10): 1.17 vs 1.36. The msprime comparison catches it (13 of 14 fail).
+- msprime size N * lam instead of N / lam: all 18 msprime-bottleneck tests fail, conversion tests included (z = 24 to -154). The conversion test matters because a mistake shared by ours and msprime would pass the comparison; each is checked against the exact formula separately.
+
+**Findings:**
+- Z_MAX = 4 in `test_bottleneck.py`: 52 z-checks there, so at |z| < 3 about 13% of full runs fail by chance (seen once: z = -3.31 at seed 11; 20 seeds gave mean z 0.07, SD 1.11). Other files keep 3 (or p > 0.001).
+- Gotcha: after a same-size mutant edit (e.g. / to *), delete `coalescent/__pycache__`, or Python may run the stale mutant (.pyc checks only mtime and size).
+- Severe bottleneck: mean D = -1.23 vs about -0.07 at constant size, as the proposal predicts. Mild (0.1, 0.05, 10): D = -0.08, about the constant-size value, not D > 0. Whether D > 0 appears anywhere is a sweep question.
+
+## Next: parameter sweep (step 5)
+Loose ends from step 4 (none blocks the sweep):
+- No-effect check covers TMRCA, branch length, S, pi but not the SFS classes (theta/i) or D, which the proposal's "reproduce the baseline" includes. Cheap to add to the lam = 1 test.
+- Optional exact n > 2 check independent of msprime: the bottleneck is a time change, TMRCA_b = L^-1(T_const) with L(t) = t (before), a + lam(t - a) (inside), a + lam d + (t - a - d) (after), so P(TMRCA_b > t) = P(T_const > L(t)).
+- Suite takes about 90 s (msprime comparisons about 16 s + 50 s); could mark them slow to skip during quick runs.
+- `demo.py` and `python -m coalescent.compare` do not take a bottleneck yet (`--t-end/--duration/--lam` would help the check-in demo).
 - Possible extra stats tests: adding all-0/all-1 columns changes nothing; pi matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D).
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
+
+Sweep, to decide:
+- Grid over t_end, duration, lam (the proposal's timing, duration, severity), at fixed n and theta.
+- Per setting: mean SFS and mean D (with SE), compared to a constant-size baseline at the same n and theta (D shifts with theta; baseline mean D is about -0.07 at n = 10, not 0).
+- Hypotheses to test: mild/short gives D > 0 (excess intermediate frequencies); severe/long gives D < 0 (excess singletons); very recent or very ancient gives D about baseline.
+- Choose R per setting from the SE needed (D's SD is about 0.9 at constant size).
 
 ## Order of work
 1. Genealogy and mutations → haplotype matrix (done)
 2. Summary statistics (`coalescent/stats.py`) (done)
 3. msprime comparison (done)
-4. Bottleneck (next)
-5. Parameter sweep
+4. Bottleneck (done)
+5. Parameter sweep (next)
 6. Web app
 
 ## Working rules

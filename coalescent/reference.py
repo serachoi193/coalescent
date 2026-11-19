@@ -13,6 +13,12 @@ per generation along a sequence of length L. So
 We pick p = 1, N = 1, L = 1, which makes p * N = 1 (msprime time = our time)
 and mu = theta / 2 (our mutation rate). The constants below keep the general
 formulas visible so a different choice (e.g. p = 2, N = 10_000) still works.
+
+Bottleneck (lam = N0 / N_b, times in our units): msprime takes population sizes
+at times in generations, so the size is N / lam from t_end * p*N to
+(t_end + duration) * p*N generations, and N before and after. Inside, a pair
+merges at rate 1/(p * N/lam) = lam / (p*N) per generation, i.e. lam per
+coalescent unit, as in ours. theta (and so mu) refers to the normal size N.
 """
 
 import msprime
@@ -30,8 +36,24 @@ def mutation_rate(theta):
     return theta / (2 * PLOIDY * POPULATION_SIZE * SEQUENCE_LENGTH)
 
 
-def msprime_tree_sequence(n, theta, rng=None):
-    """Simulate one msprime tree sequence matching simulate(n, theta).
+def msprime_demography(bottleneck=None):
+    """One population of size N, with size N / lam during the bottleneck."""
+    demography = msprime.Demography()
+    demography.add_population(name="pop", initial_size=POPULATION_SIZE)
+    if bottleneck is None:
+        return demography
+    start = bottleneck.t_end * TIME_SCALE  # generations
+    end = (bottleneck.t_end + bottleneck.duration) * TIME_SCALE
+    if bottleneck.duration > 0:
+        demography.add_population_parameters_change(
+            time=start, initial_size=POPULATION_SIZE / bottleneck.lam, population="pop"
+        )
+        demography.add_population_parameters_change(time=end, initial_size=POPULATION_SIZE, population="pop")
+    return demography
+
+
+def msprime_tree_sequence(n, theta, rng=None, bottleneck=None):
+    """Simulate one msprime tree sequence matching simulate(n, theta, bottleneck).
 
     Times in the tree sequence are in generations (divide by TIME_SCALE for ours).
     """
@@ -43,7 +65,7 @@ def msprime_tree_sequence(n, theta, rng=None):
     ts = msprime.sim_ancestry(
         samples=n,
         ploidy=PLOIDY,
-        population_size=POPULATION_SIZE,
+        demography=msprime_demography(bottleneck),
         sequence_length=SEQUENCE_LENGTH,
         recombination_rate=0,  # one tree for the whole locus, like ours
         random_seed=int(ancestry_seed),
@@ -58,13 +80,13 @@ def msprime_tree_sequence(n, theta, rng=None):
     return ts
 
 
-def msprime_replicate(n, theta, rng=None):
-    """Run one msprime replicate matching simulate(n, theta).
+def msprime_replicate(n, theta, rng=None, bottleneck=None):
+    """Run one msprime replicate matching simulate(n, theta, bottleneck).
 
     Returns (tmrca, total_branch_length, matrix): times in coalescent units and
     an (n, S) 0/1 array (rows = samples, columns = sites), like ours.
     """
-    ts = msprime_tree_sequence(n, theta, rng)
+    ts = msprime_tree_sequence(n, theta, rng, bottleneck)
     tree = ts.first()
     tmrca = tree.time(tree.root) / TIME_SCALE
     total_branch_length = tree.total_branch_length / TIME_SCALE
