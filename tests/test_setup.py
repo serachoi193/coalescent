@@ -22,5 +22,5 @@ def test_package_modules_import():
 
 
 def test_bottleneck_stores_parameters():
-    b = Bottleneck(t_end=0.1, duration=0.05, strength=0.01)
-    assert (b.t_end, b.duration, b.strength) == (0.1, 0.05, 0.01)
+    b = Bottleneck(t_end=0.1, duration=0.05, lam=100.0)
+    assert (b.t_end, b.duration, b.lam) == (0.1, 0.05, 100.0)

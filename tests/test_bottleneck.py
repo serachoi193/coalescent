@@ -1,0 +1,204 @@
+"""Checks of the Bottleneck parameters and the bottleneck simulators."""
+
+import math
+
+import numpy as np
+import pytest
+
+from coalescent.simulator import Bottleneck, simulate_genealogy, simulate_waiting_times
+
+
+@pytest.mark.parametrize(
+    "t_end, duration, lam",
+    [
+        (0.1, 0.05, 100.0),  # severe bottleneck
+        (0.0, 0.5, 10.0),  # ended at the present
+        (0.3, 0.0, 10.0),  # zero duration (no effect)
+        (0.3, 0.2, 1.0),  # lam 1 (no effect)
+        (0.3, 0.2, 0.2),  # expansion
+        (1, 2, 3),  # ints are fine
+    ],
+)
+def test_valid_parameters_are_accepted(t_end, duration, lam):
+    b = Bottleneck(t_end, duration, lam)
+    assert (b.t_end, b.duration, b.lam) == (t_end, duration, lam)
+
+
+@pytest.mark.parametrize(
+    "t_end, duration, lam, bad",
+    [
+        (-0.1, 0.05, 0.1, "t_end"),
+        (0.1, -0.05, 0.1, "duration"),
+        (0.1, 0.05, 0.0, "lam"),
+        (0.1, 0.05, -0.1, "lam"),
+        (math.nan, 0.05, 0.1, "t_end"),
+        (0.1, math.nan, 0.1, "duration"),
+        (0.1, 0.05, math.nan, "lam"),
+        (math.inf, 0.05, 0.1, "t_end"),
+        (0.1, math.inf, 0.1, "duration"),
+        (0.1, 0.05, math.inf, "lam"),
+    ],
+)
+def test_invalid_parameters_raise(t_end, duration, lam, bad):
+    with pytest.raises(ValueError, match=bad):
+        Bottleneck(t_end, duration, lam)
+
+# ---------------------------------------------------------------------------
+# Coalescence times with a bottleneck
+#
+# Each test runs against both simulate_waiting_times (times only) and
+# simulate_genealogy (full tree), which must give the same time distribution.
+# ---------------------------------------------------------------------------
+
+R = 20_000
+
+
+def run_waiting_times(n, bottleneck, rng):
+    return simulate_waiting_times(n, bottleneck, rng)
+
+
+def run_genealogy(n, bottleneck, rng):
+    genealogy = simulate_genealogy(n, bottleneck, rng)
+    return genealogy.tmrca, genealogy.branch_lengths.sum()
+
+
+# The genealogy cases are expected to fail until simulate_genealogy takes a
+# bottleneck. strict=True: once they pass, pytest reports XPASS as a failure,
+# so this marker must be removed then.
+both_simulators = pytest.mark.parametrize(
+    "simulate_times",
+    [
+        pytest.param(run_waiting_times, id="waiting_times"),
+        pytest.param(
+            run_genealogy,
+            id="genealogy",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=NotImplementedError,
+                reason="simulate_genealogy does not take a bottleneck yet",
+            ),
+        ),
+    ],
+)
+
+
+def expected_t2(bottleneck):
+    """Exact E[T2] for n = 2 (pair merge rate 1, or lam inside the bottleneck).
+
+    With a = t_end, d = duration, E[T2] = integral of P(T2 > t):
+        before:  integral_0^a e^(-t) dt                       = 1 - e^(-a)
+        inside:  e^(-a) * integral_0^d e^(-lam u) du          = e^(-a) (1 - e^(-lam d)) / lam
+        after:   e^(-a - lam d) * integral_0^inf e^(-u) du    = e^(-a - lam d)
+    """
+    a, d, lam = bottleneck.t_end, bottleneck.duration, bottleneck.lam
+    return (1 - math.exp(-a)) + math.exp(-a) * (1 - math.exp(-lam * d)) / lam + math.exp(-a - lam * d)
+
+
+def z_score(values, expected):
+    values = np.asarray(values)
+    return (values.mean() - expected) / (values.std(ddof=1) / np.sqrt(len(values)))
+
+
+def test_expected_t2_formula_hand_value():
+    """t_end = 0.1, d = 0.05, lam = 10, worked by hand:
+    (1 - e^(-0.1)) + e^(-0.1)(1 - e^(-0.5))/10 + e^(-0.6) = 0.0952 + 0.0356 + 0.5488 = 0.6796
+    """
+    assert expected_t2(Bottleneck(t_end=0.1, duration=0.05, lam=10.0)) == pytest.approx(0.6796, abs=1e-4)
+    assert expected_t2(Bottleneck(t_end=0.3, duration=0.4, lam=1.0)) == pytest.approx(1.0)  # no effect
+
+
+@both_simulators
+@pytest.mark.parametrize(
+    "bottleneck",
+    [
+        Bottleneck(t_end=0.1, duration=0.05, lam=10.0),  # short: E[T2] = 0.68, most pairs pass through
+        Bottleneck(t_end=0.2, duration=0.3, lam=10.0),  # typical bottleneck
+        Bottleneck(t_end=0.0, duration=0.5, lam=20.0),  # starts at the present
+        Bottleneck(t_end=0.3, duration=0.05, lam=2.0),  # mild and short: waits often cross both boundaries
+        Bottleneck(t_end=0.5, duration=1.0, lam=100.0),  # severe: almost all pairs merge inside
+        Bottleneck(t_end=0.2, duration=0.5, lam=0.2),  # expansion
+    ],
+)
+def test_n2_mean_tmrca_matches_exact_formula(simulate_times, bottleneck):
+    rng = np.random.default_rng(2026)
+    tmrcas = [simulate_times(2, bottleneck, rng)[0] for _ in range(R)]
+    expected = expected_t2(bottleneck)
+    z = z_score(tmrcas, expected)
+    assert abs(z) < 3, f"{bottleneck}: mean {np.mean(tmrcas):.4f}, expected {expected:.4f}, z={z:.2f}"
+
+
+@both_simulators
+@pytest.mark.parametrize(
+    "bottleneck",
+    [
+        Bottleneck(t_end=0.2, duration=0.3, lam=1.0),  # lam 1
+        Bottleneck(t_end=0.2, duration=0.0, lam=100.0),  # zero duration
+    ],
+)
+def test_no_effect_bottleneck_matches_constant_size(simulate_times, bottleneck):
+    """n = 10: E[TMRCA] = 2(1 - 1/n) = 1.8 and E[total branch length] = 2 a1."""
+    n = 10
+    rng = np.random.default_rng(7)
+    results = np.array([simulate_times(n, bottleneck, rng) for _ in range(R)])
+    a1 = np.sum(1 / np.arange(1, n))
+    z_tmrca = z_score(results[:, 0], 2 * (1 - 1 / n))
+    z_length = z_score(results[:, 1], 2 * a1)
+    assert abs(z_tmrca) < 3, f"TMRCA mean {results[:, 0].mean():.4f}, z={z_tmrca:.2f}"
+    assert abs(z_length) < 3, f"total branch length mean {results[:, 1].mean():.4f}, z={z_length:.2f}"
+
+
+@both_simulators
+@pytest.mark.parametrize(
+    "bottleneck",
+    [
+        Bottleneck(t_end=0.1, duration=0.05, lam=10.0),  # short: 55% pass through
+        Bottleneck(t_end=0.3, duration=0.05, lam=2.0),  # mild: 67% pass through
+        Bottleneck(t_end=0.1, duration=0.5, lam=10.0),  # long: 0.6% pass through
+    ],
+)
+def test_n2_pass_through_probability(simulate_times, bottleneck):
+    """n = 2: where the pair merges, relative to the bottleneck.
+
+    before (T2 < a):              1 - e^(-a)
+    inside (a <= T2 < a + d):     e^(-a) (1 - e^(-lam d))
+    after  (T2 >= a + d):         e^(-a - lam d)   <- passed through without merging
+
+    Each fraction gets a binomial z-test, SE = sqrt(p(1 - p) / R).
+
+    The fractions alone miss a bottleneck that never ends: if the rate stays
+    lam after the exit, a pair still passes with probability e^(-lam d), so
+    every fraction is unchanged. So we also check the pairs that passed: after
+    the exit the rate is back to 1 and the clock restarts (memoryless), so
+    T2 - (a + d) given T2 >= a + d is Exponential(1), mean 1 (1/lam if stuck).
+    """
+    a, d, lam = bottleneck.t_end, bottleneck.duration, bottleneck.lam
+    rng = np.random.default_rng(11)
+    tmrcas = np.array([simulate_times(2, bottleneck, rng)[0] for _ in range(R)])
+
+    observed = {
+        "before": np.mean(tmrcas < a),
+        "inside": np.mean((tmrcas >= a) & (tmrcas < a + d)),
+        "after": np.mean(tmrcas >= a + d),
+    }
+    expected = {
+        "before": 1 - math.exp(-a),
+        "inside": math.exp(-a) * (1 - math.exp(-lam * d)),
+        "after": math.exp(-a - lam * d),
+    }
+    for region, p in expected.items():
+        z = (observed[region] - p) / math.sqrt(p * (1 - p) / R)
+        assert abs(z) < 3, f"{bottleneck} {region}: observed {observed[region]:.4f}, expected {p:.4f}, z={z:.2f}"
+
+    extra = tmrcas[tmrcas >= a + d] - (a + d)
+    assert len(extra) >= 50, f"only {len(extra)} pairs passed through"
+    z = z_score(extra, 1.0)
+    assert abs(z) < 3, f"{bottleneck}: mean time after exit {extra.mean():.4f} (n = {len(extra)}), expected 1, z={z:.2f}"
+
+
+def test_no_bottleneck_keeps_constant_size_draws():
+    """bottleneck=None must give exactly the same numbers as before (one draw per merge).
+
+    The expected values were recorded from the constant-size-only code (commit b128a75).
+    """
+    result = simulate_waiting_times(10, rng=np.random.default_rng(1))
+    assert result == (0.7261396258647869, 3.862863342662023)

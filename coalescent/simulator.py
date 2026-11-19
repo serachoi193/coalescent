@@ -2,13 +2,14 @@
 
 Time is measured in coalescent units (2N generations), so with k lineages in a
 population of relative size 1 the waiting time to the next coalescence is
-Exponential(k(k-1)/2). Inside the bottleneck the population has relative size
-`strength`, so the coalescence rate becomes k(k-1)/2 / strength.
+Exponential(k(k-1)/2). Inside the bottleneck the population is lam times
+smaller (lam = N0 / N_b), so the coalescence rate becomes lam * k(k-1)/2.
 
 Mutations are placed on branches by a Poisson process with rate theta/2 per
 unit branch length (infinite-sites model, theta = 4*N*mu held fixed).
 """
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,16 +17,41 @@ import numpy as np
 
 @dataclass
 class Bottleneck:
-    """A period of reduced population size, measured backward from the present.
+    """A period of changed population size, measured backward from the present.
 
-    t_end:    time (backward) when the bottleneck ended, i.e. how recent it was
-    duration: how long the bottleneck lasted
-    strength: population size during the bottleneck relative to normal (0 < strength <= 1)
+    Times are in coalescent units of the normal population (2*N0 generations).
+    The size change covers backward times t_end <= t < t_end + duration; the
+    population has its normal size N0 before and after.
+
+    t_end:    time (backward) when the size change ended, i.e. how recent it was (>= 0)
+    duration: how long it lasted (>= 0)
+    lam:      lambda in the proposal: N0 / N_b, the normal population size
+              divided by the size during the period (> 0). Larger means more severe:
+                lam > 1   bottleneck (e.g. 100 = shrank to 1% of N0)
+                lam = 1   no change
+                lam < 1   expansion
+              Coalescence with k lineages has rate lam * k(k-1)/2 during the
+              period, so merges happen lam times faster. (Named lam because
+              lambda is a Python keyword.)
+
+    theta = 4*N0*mu always refers to the normal size N0, not N_b.
     """
 
     t_end: float
     duration: float
-    strength: float
+    lam: float
+
+    def __post_init__(self):
+        for name in ("t_end", "duration", "lam"):
+            value = getattr(self, name)
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite, got {value}")
+        if self.t_end < 0:
+            raise ValueError(f"t_end must be >= 0, got {self.t_end}")
+        if self.duration < 0:
+            raise ValueError(f"duration must be >= 0, got {self.duration}")
+        if self.lam <= 0:
+            raise ValueError(f"lam must be > 0, got {self.lam}")
 
 
 @dataclass
@@ -60,14 +86,41 @@ class Genealogy:
         return self.descendants[:-1]
 
 
-def _coalescence_wait(k, rng):
-    """Waiting time until the next merge among k lineages (constant size)."""
-    rate = k * (k - 1) / 2
-    return rng.exponential(1 / rate)
+def _coalescence_wait(k, rng, t=0.0, bottleneck=None):
+    """Waiting time from time t until the next merge among k lineages.
+
+    The rate is k(k-1)/2, multiplied by bottleneck.lam for
+    t_end <= time < t_end + duration. The rate is constant between boundaries,
+    so we draw an exponential at the current rate; if it would cross the next
+    boundary, we move to the boundary and draw again at the new rate. This is
+    exact because the exponential is memoryless: having waited until the
+    boundary without a merge, the remaining wait is a fresh exponential.
+    """
+    base_rate = k * (k - 1) / 2
+    if bottleneck is None:
+        return rng.exponential(1 / base_rate)
+
+    start = bottleneck.t_end
+    end = bottleneck.t_end + bottleneck.duration
+    now = t
+    while True:
+        if start <= now < end:
+            rate = base_rate * bottleneck.lam
+            boundary = end
+        elif now < start:
+            rate = base_rate
+            boundary = start
+        else:
+            rate = base_rate
+            boundary = math.inf
+        merge_time = now + rng.exponential(1 / rate)
+        if merge_time < boundary:
+            return merge_time - t
+        now = boundary
 
 
-def simulate_waiting_times(n, rng=None):
-    """Simulate coalescent waiting times for n sequences under constant population size.
+def simulate_waiting_times(n, bottleneck=None, rng=None):
+    """Simulate coalescent waiting times for n sequences, with an optional bottleneck.
 
     Returns (tmrca, total_branch_length) in coalescent units.
     """
@@ -75,7 +128,7 @@ def simulate_waiting_times(n, rng=None):
     tmrca = 0.0
     total_branch_length = 0.0
     for k in range(n, 1, -1):
-        wait = _coalescence_wait(k, rng)
+        wait = _coalescence_wait(k, rng, tmrca, bottleneck)
         tmrca += wait
         total_branch_length += k * wait
     return tmrca, total_branch_length
