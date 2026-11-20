@@ -105,25 +105,32 @@ Tests: `tests/test_bottleneck.py` (parameters, waiting times, genealogy, full si
 - Gotcha: after a same-size mutant edit (e.g. / to *), delete `coalescent/__pycache__`, or Python may run the stale mutant (.pyc checks only mtime and size).
 - Severe bottleneck: mean D = -1.23 vs about -0.07 at constant size, as the proposal predicts. Mild (0.1, 0.05, 10): D = -0.08, about the constant-size value, not D > 0. Whether D > 0 appears anywhere is a sweep question.
 
-## Next: parameter sweep (step 5)
+## Parameter sweep (step 5): first full run done
+`coalescent/sweep.py` (`.venv/bin/python -m coalescent.sweep`; `--reps 100 --out results/sweep_pilot.csv` for a pilot, pilots are gitignored). Tests: `tests/test_sweep.py` (grid size, z hand example -5.93, format, theta = 0 gives all S = 0 and NaN D, reproducible + independent streams, CSV metadata).
+- Grid: t_end {0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 10} x duration {0.01, 0.05, 0.1} x lam {2, 5, 10, 50, 100} = 120 settings; n = 10, theta = 10, seed 2026. t_end = 10 is a sanity check (should match baseline).
+- 10,000 reps per setting, baseline (constant size) 5 x reps = 50,000 (shared by all settings, so it gets more runs). Each setting has its own stream from `SeedSequence(seed).spawn`. Full run: 1.25 M runs in 72 s (0.06 ms per run).
+- Per setting (`results/sweep.csv`, every row also records n, theta, seed, reps): mean D and SE (S = 0 runs dropped), frac_s0, mean S, mean SFS (all runs), z = (D - D_base) / sqrt(SE^2 + SE_base^2). Call a setting different at |z| > 3 (120 tests: about 0.3 false calls by chance).
+- Results: baseline D = -0.0788 (SE 0.004). 77 of 120 settings have |z| > 3.
+  - Severe (large lam d, recent): D down to about -1.2 (e.g. t_end 0.1, d 0.05-0.1, lam 100).
+  - D > 0 in 20 settings, all recent (t_end <= 0.1) and moderate; largest +0.43 (t_end 0.01, d 0.01, lam 50), +0.36 (0.01, 0.05, 10). At fixed t_end and d, D rises then falls with lam (t_end 0.01, d 0.01: shift +0.04, 0.12, 0.26, 0.51, 0.32 for lam 2..100). Sign flips to negative around lam d of 1-2.5, earlier for older t_end.
+  - Effect fades with age: t_end 1 shifts up to -0.23, t_end 2 up to -0.05, t_end 10 none (15 settings pooled, 150,000 runs: -0.071 vs -0.079, z = 1.72; 13/15 z > 0 because all share one baseline).
+  - lam d alone is not the strength for recent bottlenecks: with k lineages present the extra merging is about (lam - 1) d k(k-1)/2 (k = 10 at t_end 0.01: lam 5, d 0.01 gives 1.8 extra merges).
+  - frac_s0 up to 0.47 (t_end 0.01, lam 50-100, d 0.05-0.1): D there is conditional on S > 0, report with that caveat.
+- Next: decide plots (D vs t_end and lam, D vs extra merges), maybe a finer grid around the sign change (t_end 0.01-0.25, lam d 0.5-3).
+
 Loose ends from step 4 (none blocks the sweep):
 - Optional exact n > 2 check independent of msprime: the bottleneck is a time change, TMRCA_b = L^-1(T_const) with L(t) = t (before), a + lam(t - a) (inside), a + lam d + (t - a - d) (after), so P(TMRCA_b > t) = P(T_const > L(t)).
 - `demo.py` and `python -m coalescent.compare` do not take a bottleneck yet (`--t-end/--duration/--lam` would help the check-in demo).
 - Possible extra stats tests: adding all-0/all-1 columns changes nothing; pi matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D).
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
 
-Sweep, to decide:
-- Grid over t_end, duration, lam (the proposal's timing, duration, severity), at fixed n and theta.
-- Per setting: mean SFS and mean D (with SE), compared to a constant-size baseline at the same n and theta (D shifts with theta; baseline mean D is about -0.07 at n = 10, not 0).
-- Hypotheses to test: mild/short gives D > 0 (excess intermediate frequencies); severe/long gives D < 0 (excess singletons); very recent or very ancient gives D about baseline.
-- Choose R per setting from the SE needed (D's SD is about 0.9 at constant size).
 
 ## Order of work
 1. Genealogy and mutations → haplotype matrix (done)
 2. Summary statistics (`coalescent/stats.py`) (done)
 3. msprime comparison (done)
 4. Bottleneck (done)
-5. Parameter sweep (next)
+5. Parameter sweep (first full run done; plots and finer grid next)
 6. Web app
 
 ## Working rules
