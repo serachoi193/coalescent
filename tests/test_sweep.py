@@ -16,6 +16,20 @@ def test_grid_is_the_proposal_grid():
     assert len({(b.t_end, b.duration, b.lam) for b in bottlenecks}) == 120
 
 
+def test_fine_grid_size_and_replicate_settings_come_from_main_grid():
+    fine = grid("fine")
+    assert len({(b.t_end, b.duration, b.lam) for b in fine}) == len(fine) == 8 * 3 * 11
+    main = {(b.t_end, b.duration, b.lam) for b in grid("main")}
+    replicate = [(b.t_end, b.duration, b.lam) for b in grid("replicate")]
+    assert len(replicate) == len(set(replicate)) == 9
+    assert set(replicate) <= main
+
+
+def test_unknown_grid_raises():
+    with pytest.raises(ValueError, match="unknown grid"):
+        grid("coarse")
+
+
 def test_z_vs_baseline_hand_example():
     """Quiz example: (-0.20 - -0.07) / sqrt(0.02^2 + 0.009^2) = -0.13 / 0.02193 = -5.93."""
     assert z_vs_baseline(-0.20, 0.02, -0.07, 0.009) == pytest.approx(-5.928, abs=1e-3)
@@ -48,10 +62,24 @@ def test_sweep_is_reproducible_and_streams_differ():
 def test_csv_records_how_it_was_made(tmp_path):
     rows = run_sweep(10, 10.0, 20, 20, seed=7, bottlenecks=[Bottleneck(0.1, 0.05, 10.0)], progress=False)
     path = tmp_path / "sweep.csv"
-    write_csv(rows, path, 10, 10.0, 7)
+    write_csv(rows, path, 10, 10.0, 7, "replicate")
     written = list(csv.DictReader(open(path)))
     assert [r["setting"] for r in written] == ["baseline", "bottleneck"]
     for r in written:
-        assert (r["n"], r["theta"], r["seed"], r["reps"]) == ("10", "10.0", "7", "20")
+        assert (r["grid"], r["n"], r["theta"], r["seed"], r["reps"]) == ("replicate", "10", "10.0", "7", "20")
     assert float(written[1]["lam_d"]) == pytest.approx(0.5)
     assert len([k for k in written[0] if k.startswith("sfs_")]) == 9
+    assert len([k for k in written[0] if k.startswith("se_sfs_")]) == 9
+
+
+def test_se_sfs_is_sd_over_runs_divided_by_sqrt_reps():
+    """se_sfs must match the SFS of the same runs recomputed by hand (same seed)."""
+    from coalescent.simulator import simulate
+    from coalescent.stats import site_frequency_spectrum
+
+    b, reps = Bottleneck(0.1, 0.05, 10.0), 200
+    result = run_setting(10, 10.0, b, reps, np.random.default_rng(3))
+    rng = np.random.default_rng(3)
+    sfs = np.array([site_frequency_spectrum(simulate(10, 10.0, b, rng)) for _ in range(reps)])
+    np.testing.assert_allclose(result["sfs"], sfs.mean(axis=0))
+    np.testing.assert_allclose(result["se_sfs"], sfs.std(axis=0, ddof=1) / np.sqrt(reps))

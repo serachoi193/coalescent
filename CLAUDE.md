@@ -29,7 +29,7 @@
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
 - `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
-- Full suite: 571 tests pass (about 90 s). msprime-based files (`test_msprime_comparison.py`, `test_msprime_bottleneck.py`, `test_reference.py`) are marked `slow` (marker registered in `pyproject.toml`): `pytest -m "not slow"` runs the other 500 in about 8 s. Run the full `pytest` before every commit (the t = 0 bug was caught only by msprime).
+- Full suite: 580 tests pass (about 90 s). msprime-based files (`test_msprime_comparison.py`, `test_msprime_bottleneck.py`, `test_reference.py`) are marked `slow` (marker registered in `pyproject.toml`): `pytest -m "not slow"` runs the other 509 in about 8 s. Run the full `pytest` before every commit (the t = 0 bug was caught only by msprime).
 
 ## msprime comparison (step 3): done
 msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
@@ -103,35 +103,66 @@ Tests: `tests/test_bottleneck.py` (parameters, waiting times, genealogy, full si
 **Findings:**
 - Z_MAX = 4 in `test_bottleneck.py`: 70 z-checks there (52 before the no-effect SFS classes), so at |z| < 3 about 17% of full runs would fail by chance; at 4, about 0.4% (seen once: z = -3.31 at seed 11; 20 seeds gave mean z 0.07, SD 1.11). Other files keep 3 (or p > 0.001).
 - Gotcha: after a same-size mutant edit (e.g. / to *), delete `coalescent/__pycache__`, or Python may run the stale mutant (.pyc checks only mtime and size).
-- Severe bottleneck: mean D = -1.23 vs about -0.07 at constant size, as the proposal predicts. Mild (0.1, 0.05, 10): D = -0.08, about the constant-size value, not D > 0. Whether D > 0 appears anywhere is a sweep question.
+- Severe bottleneck: mean D = -1.23 vs about -0.07 at constant size, as the proposal predicts. Mild (0.1, 0.05, 10): D = -0.08, about the constant-size value, not D > 0. D > 0 does appear, but only for recent bottlenecks (see step 5).
 
-## Parameter sweep (step 5): first full run done
-`coalescent/sweep.py` (`.venv/bin/python -m coalescent.sweep`; `--reps 100 --out results/sweep_pilot.csv` for a pilot, pilots are gitignored). Tests: `tests/test_sweep.py` (grid size, z hand example -5.93, format, theta = 0 gives all S = 0 and NaN D, reproducible + independent streams, CSV metadata).
-- Grid: t_end {0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 10} x duration {0.01, 0.05, 0.1} x lam {2, 5, 10, 50, 100} = 120 settings; n = 10, theta = 10, seed 2026. t_end = 10 is a sanity check (should match baseline).
-- 10,000 reps per setting, baseline (constant size) 5 x reps = 50,000 (shared by all settings, so it gets more runs). Each setting has its own stream from `SeedSequence(seed).spawn`. Full run: 1.25 M runs in 72 s (0.06 ms per run).
-- Per setting (`results/sweep.csv`, every row also records n, theta, seed, reps): mean D and SE (S = 0 runs dropped), frac_s0, mean S, mean SFS (all runs), z = (D - D_base) / sqrt(SE^2 + SE_base^2). Call a setting different at |z| > 3 (120 tests: about 0.3 false calls by chance).
-- Results: baseline D = -0.0788 (SE 0.004). 77 of 120 settings have |z| > 3.
-  - Severe (large lam d, recent): D down to about -1.2 (e.g. t_end 0.1, d 0.05-0.1, lam 100).
-  - D > 0 in 20 settings, all recent (t_end <= 0.1) and moderate; largest +0.43 (t_end 0.01, d 0.01, lam 50), +0.36 (0.01, 0.05, 10). At fixed t_end and d, D rises then falls with lam (t_end 0.01, d 0.01: shift +0.04, 0.12, 0.26, 0.51, 0.32 for lam 2..100). Sign flips to negative around lam d of 1-2.5, earlier for older t_end.
-  - Effect fades with age: t_end 1 shifts up to -0.23, t_end 2 up to -0.05, t_end 10 none (15 settings pooled, 150,000 runs: -0.071 vs -0.079, z = 1.72; 13/15 z > 0 because all share one baseline).
-  - lam d alone is not the strength for recent bottlenecks: with k lineages present the extra merging is about (lam - 1) d k(k-1)/2 (k = 10 at t_end 0.01: lam 5, d 0.01 gives 1.8 extra merges).
-  - frac_s0 up to 0.47 (t_end 0.01, lam 50-100, d 0.05-0.1): D there is conditional on S > 0, report with that caveat.
-- Next: decide plots (D vs t_end and lam, D vs extra merges), maybe a finer grid around the sign change (t_end 0.01-0.25, lam d 0.5-3).
+## Parameter sweep (step 5): done
+Code: `coalescent/sweep.py` (`.venv/bin/python -m coalescent.sweep [--grid main|replicate|fine]`), `coalescent/figures.py` (`.venv/bin/python -m coalescent.figures`, reads `results/`, writes `figures/`). Tests: `tests/test_sweep.py` (grid sizes, replicate settings are in the main grid, unknown grid raises, z hand example -5.93, format, theta = 0 gives all S = 0 and NaN D, reproducible + independent streams, CSV metadata, se_sfs matches a hand recompute). Pilot: `--reps 100 --out results/sweep_pilot.csv` (pilots gitignored).
 
-Loose ends from step 4 (none blocks the sweep):
+**Settings (all grids: n = 10, theta = 10, 10,000 reps per setting).**
+| grid | seed | settings | output | runtime |
+|---|---|---|---|---|
+| main | 2026 | t_end {0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 10} x d {0.01, 0.05, 0.1} x lam {2, 5, 10, 50, 100} = 120 | `results/sweep.csv` | 72 s |
+| replicate | 2027 | 9 borderline settings from main (`REPLICATE_SETTINGS`: abs(D) < 0.03, or positive shift with 3 < z < 10) | `results/sweep_replicate.csv` | 8 s |
+| fine | 2028 | t_end {0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25} x d {0.01, 0.05, 0.1} x lam {2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100} = 264 | `results/sweep_fine.csv` | 159 s |
+- Each grid has its own constant-size baseline, 5 x reps = 50,000 runs (shared by every setting in the grid, so it gets more runs). Every setting gets its own stream from `SeedSequence(seed).spawn`, so settings and baseline are independent and order does not matter. About 0.06 ms per run.
+- t_end = 10 in the main grid is a sanity check (should match baseline).
+- Per row: grid, n, theta, seed, reps, t_end, duration, lam, lam_d, n_valid_d, frac_s0, mean_s, mean_d, se_d (S = 0 runs dropped, D is NaN there), z_vs_baseline = (D - D_base) / sqrt(SE^2 + SE_base^2), sfs_1..9 (mean over all runs) and se_sfs_1..9 (SD over runs / sqrt(reps)). Regenerating with the same seeds reproduces the files exactly (checked twice, after adding the grid and se_sfs columns).
+- Call a setting different at |z| > 3 (about 0.3 false calls in 120 tests). Report the shift with +/- 2 SE_diff, not only the call.
+
+**Results.**
+- Baselines: main -0.0788, replicate -0.0745, fine -0.084 (SE 0.004 each; consistent with the -0.07 to -0.08 from step 2).
+- Main: 77 of 120 settings |z| > 3.
+  - Severe (lam d >= 5, t_end <= 0.25): all 12 strongly negative, D -0.53 to -1.22 (lowest t_end 0.1, d 0.05, lam 100).
+  - D > 0 with z > 3 in 20 settings, all t_end <= 0.1; largest +0.43 (t_end 0.01, d 0.01, lam 50), +0.36 (0.01, 0.05, 10).
+  - At fixed t_end and d, D rises then falls with lam (t_end 0.01, d 0.01: shift +0.04, 0.12, 0.26, 0.51, 0.32 for lam 2, 5, 10, 50, 100).
+  - Effect fades with age: largest shift about -0.23 at t_end 1, about -0.05 at t_end 2, none at t_end 10 (15 settings pooled, 150,000 runs: -0.071 vs -0.079, z = 1.72; 13/15 z > 0 because they share one baseline).
+  - frac_s0 up to 0.47 (t_end 0.01, lam 50-100, d 0.05-0.1): D there is conditional on S > 0; report with that caveat.
+- Replicate: all 8 recent borderline settings positive again (+0.02 to +0.09; main vs replicate |z| <= 1.26; 7 of 8 z > 3, (0.1, 0.1, 2) z = 2.1). D itself is about 0 at (0.05, 0.05, 2) and (0.1, 0.01, 10) (pooled 20,000: +0.001, +0.004; sign not resolvable). The t_end 10, d 0.1, lam 50 flag (main z +3.4) did not replicate (z -1.5; main vs replicate z 3.39): chance plus selection.
+- Fine: peak D falls with t_end: +0.435 (0.01), +0.32 (0.025), +0.18 (0.05), +0.08 (0.075), +0.05 (0.1); no D > 0 from t_end 0.15. The lam d where the shift turns negative depends on t_end, hardly on d (t_end >= 0.05): 0.78-0.83 (0.05), 0.61-0.63 (0.075), 0.48-0.52 (0.1), 0.29-0.33 (0.15). At t_end 0.01-0.025 d matters (t_end 0.01, d 0.01 stays positive to lam 100). Crossings at t_end >= 0.2 are noisy (shifts about one SE).
+- Lineages leaving the bottleneck (separate check, 1,000 genealogies per fine setting, not saved; settings with >= 1 merge inside): mean shift -0.83 (1-1.5 leaving), -0.30 (1.5-2), -0.07 (2-2.5), +0.03 (2.5-3), +0.12 (3-3.5), +0.11 (3.5-4), +0.18 (4-6), +0.14 (6-10). 4+ leaving is positive in 96-100% of settings.
+- External branches, most positive setting (0.01, 0.01, 50), 20,000 genealogies: 0.86 of 10 samples get through unmerged; their external branch averages 0.577 vs 0.0117 for samples merged inside; they give 82% of external length. Total external about 0.61 vs 2 at constant size, so singleton ratio about 0.30, matching the SFS plot.
+
+**Figures (`figures/`).**
+- `heatmap_main.png`, `heatmap_fine.png`: mean D over t_end x lam, one panel per d; blue-gray-red centred at that grid's baseline, same range both sides (so +0.43 is paler than -1.22); * = |z| > 3. (The * on (10, 0.1, 50) is the chance flag above.)
+- `d_vs_lamd_main.png`, `d_vs_lamd_fine.png`: D +/- 2 SE vs lam d (log x), color = t_end (blue ramp, light = recent), marker = d.
+- `sfs_ratio.png`: mean SFS / (theta/i) +/- 2 SE over runs, baseline dashed, for near baseline (2, 0.01, 10), most positive D (0.01, 0.01, 50), most negative D (0.1, 0.05, 100), t_end 10 strongest (10, 0.1, 100).
+
+**Main findings.**
+1. Hypotheses: severe/long gives D < 0 (yes, down to -1.2); very ancient gives baseline (yes, t_end 10; small effects remain at t_end 2); mild/short gives D > 0 only if also recent (t_end <= 0.1, peak +0.43 at t_end 0.01). Mild bottlenecks at t_end >= 0.15 never give D > 0.
+2. What decides the sign is how many lineages leave the bottleneck: 1-2 survivors give star-like trees (excess singletons, D < 0); several (about 3-6) give D > 0; sign changes at about 2.5. So D is not monotone in lam: it rises, peaks, then falls.
+3. lam d sets strength for t_end >= 0.05 (curves for different d nearly collapse), but the flip point moves with t_end because fewer lineages are left to enter an older bottleneck. With k lineages entering, extra merging is about (lam - 1) d k(k-1)/2, so "small lam d" is not weak when k = 10 (lam 5, d 0.01 at t_end 0.01: 1.8 extra merges, D shift +0.12).
+4. D > 0 here is a shortage of rare variants, not an excess of intermediate ones. Positive-D SFS: singletons 0.30 of theta/i, rising smoothly to about 1 at i = 7-9, never above 1. The bottleneck cuts external branches (merges near the tips) and leaves the deep tree of the survivors untouched; pi falls less than theta_W, so D rises. The remaining singletons come mostly from the ~1 sample per tree that passes through unmerged. (The proposal said "excess intermediate frequencies"; the report should say it this way instead.)
+5. Most negative SFS: singletons 0.36, classes 3-9 about 0.02 (nearly star tree, short, few mutations).
+6. Method lessons: compare to a simulated baseline, not 0 (mean D about -0.08); with many settings use |z| > 3; replicate settings picked for being extreme with a fresh seed (regression to the mean); S = 0 runs make D conditional.
+
+## Next: web app (step 6)
+Not started. To decide: framework, what the user can set (n, theta, t_end, duration, lam, reps), what it shows (simulated tree, haplotype matrix, SFS vs theta/i, D vs baseline), and whether it reads the saved sweep results for the heatmap.
+
+Loose ends (none blocks the web app):
+- Commit the sweep work: `coalescent/sweep.py`, `coalescent/figures.py`, `tests/test_sweep.py`, `results/*.csv` (not pilots), `figures/` (about 1 MB of PNGs; or regenerate from CSVs), CLAUDE.md.
+- Maybe a figure of D vs lineages leaving (that check is not saved; would need a script).
 - Optional exact n > 2 check independent of msprime: the bottleneck is a time change, TMRCA_b = L^-1(T_const) with L(t) = t (before), a + lam(t - a) (inside), a + lam d + (t - a - d) (after), so P(TMRCA_b > t) = P(T_const > L(t)).
 - `demo.py` and `python -m coalescent.compare` do not take a bottleneck yet (`--t-end/--duration/--lam` would help the check-in demo).
 - Possible extra stats tests: adding all-0/all-1 columns changes nothing; pi matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D).
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).
-
 
 ## Order of work
 1. Genealogy and mutations → haplotype matrix (done)
 2. Summary statistics (`coalescent/stats.py`) (done)
 3. msprime comparison (done)
 4. Bottleneck (done)
-5. Parameter sweep (first full run done; plots and finer grid next)
-6. Web app
+5. Parameter sweep (done)
+6. Web app (next)
 
 ## Working rules
 - Build the smallest working version first, then extend it.
