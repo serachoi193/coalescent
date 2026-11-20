@@ -6,3 +6,6 @@ requires-python = ">=3.11"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "slow: msprime-based tests (about 80 s); skip with -m \"not slow\"",
+]

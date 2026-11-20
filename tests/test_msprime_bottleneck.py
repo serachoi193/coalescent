@@ -22,6 +22,8 @@ from coalescent.reference import msprime_replicate
 from coalescent.simulator import Bottleneck
 from tests.test_bottleneck import expected_t2, z_score
 
+pytestmark = pytest.mark.slow  # msprime runs; skip with: pytest -m "not slow"
+
 N, THETA, R = 10, 10.0, 10_000
 ALPHA = 0.001
 LABELS = ["TMRCA", "total branch length", "Tajima's D", "pooled SFS", "S", "pi", "theta_W"]

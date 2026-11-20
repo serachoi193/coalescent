@@ -29,7 +29,7 @@
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
 - `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
-- Full suite: 551 tests pass (about 90 s; the two msprime comparisons take about 16 s and 50 s).
+- Full suite: 571 tests pass (about 90 s). msprime-based files (`test_msprime_comparison.py`, `test_msprime_bottleneck.py`, `test_reference.py`) are marked `slow` (marker registered in `pyproject.toml`): `pytest -m "not slow"` runs the other 500 in about 8 s. Run the full `pytest` before every commit (the t = 0 bug was caught only by msprime).
 
 ## msprime comparison (step 3): done
 msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
@@ -77,7 +77,7 @@ Tests: `tests/test_bottleneck.py` (parameters, waiting times, genealogy, full si
 - Exact E[T2] = (1 - e^(-a)) + e^(-a)(1 - e^(-lam d))/lam + e^(-a - lam d) (a = t_end, d = duration). Hand value pinned: 0.6796 for t_end 0.1, d 0.05, lam 10; lam = 1 gives 1.
 - n = 2 mean TMRCA vs E[T2], 6 bottlenecks (short, typical, starting at present, mild, severe, expansion), both simulators, R = 20,000 (e.g. 0.6765 vs 0.6796, z = -0.49).
 - n = 2 pass-through: fractions merging before / inside / after vs 1 - e^(-a), e^(-a)(1 - e^(-lam d)), e^(-a - lam d), plus mean of T2 - (a + d) among pairs that passed = 1 (observed 1.005, 0.997, 1.168).
-- No effect (lam = 1, d = 0), n = 10: TMRCA 1.8, branch length 2 a1, both simulators; mean S 28.21, 28.18 vs theta a1 = 28.29, mean pi 9.93, 9.95 vs 10 (theta = 10, R = 10,000, exact SEs).
+- No effect (lam = 1, d = 0), n = 10: TMRCA 1.8, branch length 2 a1, both simulators; mean S 28.21, 28.18 vs theta a1 = 28.29, mean pi 9.93, 9.95 vs 10 (theta = 10, R = 10,000, exact SEs). Same runs (shared `no_effect_runs` fixture): each SFS class vs theta/i (sample-SD SE; lam 1 max |z| 3.22 at seed 31, 4 other seeds max 2.02, so chance), and D vs 10,000 constant-size runs (seed 32) by two-sample KS: -0.084 / -0.077 vs -0.086, p = 0.28, 0.81.
 - n = 2 full simulator: mean pi = theta E[T2] for 4 bottlenecks (6.809 vs 6.796 for 0.1, 0.05, 10; all |z| <= 2.05).
 - msprime conversion alone (`reference.py`, `msprime_demography`): size N / lam from t_end * pN to (t_end + d) * pN generations; msprime n = 2 mean T2 matches E[T2] for 4 bottlenecks (|z| <= 1.65).
 - Ours vs msprime, n = 10, theta = 10, R = 10,000, seeds 101 / 202, same 7 tests as constant size, p > 0.001:
@@ -101,15 +101,13 @@ Tests: `tests/test_bottleneck.py` (parameters, waiting times, genealogy, full si
 - msprime size N * lam instead of N / lam: all 18 msprime-bottleneck tests fail, conversion tests included (z = 24 to -154). The conversion test matters because a mistake shared by ours and msprime would pass the comparison; each is checked against the exact formula separately.
 
 **Findings:**
-- Z_MAX = 4 in `test_bottleneck.py`: 52 z-checks there, so at |z| < 3 about 13% of full runs fail by chance (seen once: z = -3.31 at seed 11; 20 seeds gave mean z 0.07, SD 1.11). Other files keep 3 (or p > 0.001).
+- Z_MAX = 4 in `test_bottleneck.py`: 70 z-checks there (52 before the no-effect SFS classes), so at |z| < 3 about 17% of full runs would fail by chance; at 4, about 0.4% (seen once: z = -3.31 at seed 11; 20 seeds gave mean z 0.07, SD 1.11). Other files keep 3 (or p > 0.001).
 - Gotcha: after a same-size mutant edit (e.g. / to *), delete `coalescent/__pycache__`, or Python may run the stale mutant (.pyc checks only mtime and size).
 - Severe bottleneck: mean D = -1.23 vs about -0.07 at constant size, as the proposal predicts. Mild (0.1, 0.05, 10): D = -0.08, about the constant-size value, not D > 0. Whether D > 0 appears anywhere is a sweep question.
 
 ## Next: parameter sweep (step 5)
 Loose ends from step 4 (none blocks the sweep):
-- No-effect check covers TMRCA, branch length, S, pi but not the SFS classes (theta/i) or D, which the proposal's "reproduce the baseline" includes. Cheap to add to the lam = 1 test.
 - Optional exact n > 2 check independent of msprime: the bottleneck is a time change, TMRCA_b = L^-1(T_const) with L(t) = t (before), a + lam(t - a) (inside), a + lam d + (t - a - d) (after), so P(TMRCA_b > t) = P(T_const > L(t)).
-- Suite takes about 90 s (msprime comparisons about 16 s + 50 s); could mark them slow to skip during quick runs.
 - `demo.py` and `python -m coalescent.compare` do not take a bottleneck yet (`--t-end/--duration/--lam` would help the check-in demo).
 - Possible extra stats tests: adding all-0/all-1 columns changes nothing; pi matches brute-force pairwise differences on simulated matrices; NaN for S = 0 and n = 2; a separate D test (e.g. a matrix with positive D).
 - Possible extra tests later: fixed-tree check (mean and variance of S ≈ θL/2), four-gamete check (columns nested or disjoint).

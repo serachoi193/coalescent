@@ -4,9 +4,10 @@ import math
 
 import numpy as np
 import pytest
+from scipy.stats import ks_2samp
 
 from coalescent.simulator import Bottleneck, simulate, simulate_genealogy, simulate_waiting_times
-from coalescent.stats import nucleotide_diversity, segregating_sites
+from coalescent.stats import nucleotide_diversity, segregating_sites, site_frequency_spectrum, tajimas_d
 
 
 @pytest.mark.parametrize(
@@ -203,24 +204,49 @@ def test_no_bottleneck_keeps_constant_size_draws():
 THETA = 10.0
 
 
-@pytest.mark.parametrize(
-    "bottleneck",
-    [
-        Bottleneck(t_end=0.2, duration=0.3, lam=1.0),  # lam 1
-        Bottleneck(t_end=0.2, duration=0.0, lam=100.0),  # zero duration
+NO_EFFECT_N, NO_EFFECT_R = 10, 10_000
+
+
+@pytest.fixture(scope="module")
+def constant_size_d():
+    """Tajima's D from R constant-size runs (n = 10, theta = 10), the baseline for D.
+
+    Mean D is about -0.07, not 0, so D is compared to these runs, not to an exact value.
+    Different seed from the no-effect runs: the boundary redraws use extra random
+    numbers, so the two streams would not be paired anyway.
+    """
+    rng = np.random.default_rng(32)
+    return np.array([tajimas_d(simulate(NO_EFFECT_N, THETA, rng=rng)) for _ in range(NO_EFFECT_R)])
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        Bottleneck(t_end=0.2, duration=0.3, lam=1.0),  # lam 1: redraws at both boundaries
+        Bottleneck(t_end=0.2, duration=0.0, lam=100.0),  # zero duration: redraws at t_end
     ],
+    ids=["lam 1", "zero duration"],
 )
-def test_no_effect_bottleneck_reproduces_constant_size_s_and_pi(bottleneck):
+def no_effect_runs(request):
+    """Statistics from R runs (n = 10, theta = 10) with a bottleneck that should change nothing."""
+    rng = np.random.default_rng(31)
+    matrices = [simulate(NO_EFFECT_N, THETA, request.param, rng) for _ in range(NO_EFFECT_R)]
+    return {
+        "s": np.array([segregating_sites(m) for m in matrices]),
+        "pi": np.array([nucleotide_diversity(m) for m in matrices]),
+        "sfs": np.array([site_frequency_spectrum(m) for m in matrices]),  # shape (R, n-1)
+        "d": np.array([tajimas_d(m) for m in matrices]),
+    }
+
+
+def test_no_effect_bottleneck_reproduces_constant_size_s_and_pi(no_effect_runs):
     """n = 10, theta = 10, R = 10,000: exact constant-size results, with exact SEs.
 
     E[S]  = theta a1,  V[S]  = theta a1 + theta^2 a2           (Watterson 1975)
     E[pi] = theta,     V[pi] = b1 theta + b2 theta^2           (Tajima 1983)
     """
-    n, reps = 10, 10_000
-    rng = np.random.default_rng(31)
-    matrices = [simulate(n, THETA, bottleneck, rng) for _ in range(reps)]
-    s_values = np.array([segregating_sites(m) for m in matrices])
-    pi_values = np.array([nucleotide_diversity(m) for m in matrices])
+    n, reps = NO_EFFECT_N, NO_EFFECT_R
+    s_values, pi_values = no_effect_runs["s"], no_effect_runs["pi"]
 
     i = np.arange(1, n)
     a1, a2 = np.sum(1 / i), np.sum(1 / i**2)
@@ -231,6 +257,23 @@ def test_no_effect_bottleneck_reproduces_constant_size_s_and_pi(bottleneck):
     z_pi = (pi_values.mean() - THETA) / np.sqrt((b1 * THETA + b2 * THETA**2) / reps)
     assert abs(z_s) < Z_MAX, f"mean S {s_values.mean():.3f}, expected {THETA * a1:.3f}, z={z_s:.2f}"
     assert abs(z_pi) < Z_MAX, f"mean pi {pi_values.mean():.3f}, expected {THETA:.3f}, z={z_pi:.2f}"
+
+
+@pytest.mark.parametrize("i", range(1, NO_EFFECT_N))
+def test_no_effect_bottleneck_reproduces_constant_size_sfs(no_effect_runs, i):
+    """Mean SFS class i = theta / i (Fu 1995); SE from the sample SD, as in test_stats.py."""
+    xi = no_effect_runs["sfs"][:, i - 1]
+    expected = THETA / i
+    z = (xi.mean() - expected) / (xi.std(ddof=1) / np.sqrt(NO_EFFECT_R))
+    assert abs(z) < Z_MAX, f"xi_{i}: mean {xi.mean():.4f}, expected {expected:.4f}, z={z:.2f}"
+
+
+def test_no_effect_bottleneck_reproduces_constant_size_d(no_effect_runs, constant_size_d):
+    """Two-sample KS on D vs constant-size runs, pass if p > 0.001 (NaN when S = 0 dropped)."""
+    d = no_effect_runs["d"]
+    d, base = d[~np.isnan(d)], constant_size_d[~np.isnan(constant_size_d)]
+    p = ks_2samp(d, base).pvalue
+    assert p > 0.001, f"mean D {d.mean():.3f} vs constant size {base.mean():.3f}, KS p={p:.2g}"
 
 
 @pytest.mark.parametrize(

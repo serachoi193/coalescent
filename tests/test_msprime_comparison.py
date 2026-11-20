@@ -15,6 +15,8 @@ import pytest
 from coalescent.compare import collect, compare, our_replicate
 from coalescent.reference import msprime_replicate
 
+pytestmark = pytest.mark.slow  # msprime runs; skip with: pytest -m "not slow"
+
 N, THETA, R = 10, 10.0, 10_000
 ALPHA = 0.001
 LABELS = ["TMRCA", "total branch length", "Tajima's D", "pooled SFS", "S", "pi", "theta_W"]

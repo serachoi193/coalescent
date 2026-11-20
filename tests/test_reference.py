@@ -14,6 +14,8 @@ import pytest
 
 from coalescent.reference import msprime_replicate
 
+pytestmark = pytest.mark.slow  # msprime runs; skip with: pytest -m "not slow"
+
 N, THETA, R = 10, 10.0, 5_000
 I = np.arange(1, N)
 A1 = np.sum(1 / I)
