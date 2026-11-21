@@ -179,7 +179,10 @@ def place_mutations(genealogy, theta, rng=None):
     """
     rng = np.random.default_rng(rng)
     lengths = genealogy.branch_lengths
-    counts = rng.poisson(theta / 2 * lengths)
+    # rng.poisson returns int64, but np.repeat needs np.intp (int32 on 32-bit
+    # platforms such as Pyodide/wasm32, where int64 -> int32 is refused).
+    # Counts are small, so the cast loses nothing; on 64-bit it is a no-op.
+    counts = rng.poisson(theta / 2 * lengths).astype(np.intp)
     columns = np.repeat(genealogy.branch_descendants, counts, axis=0)
     return columns.T.astype(int)
 
