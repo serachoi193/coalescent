@@ -145,8 +145,27 @@ Code: `coalescent/sweep.py` (`.venv/bin/python -m coalescent.sweep [--grid main|
 5. Most negative SFS: singletons 0.36, classes 3-9 about 0.02 (nearly star tree, short, few mutations).
 6. Method lessons: compare to a simulated baseline, not 0 (mean D about -0.08); with many settings use |z| > 3; replicate settings picked for being extreme with a fresh seed (regression to the mean); S = 0 runs make D conditional.
 
-## Next: web app (step 6)
-Not started. To decide: framework, what the user can set (n, theta, t_end, duration, lam, reps), what it shows (simulated tree, haplotype matrix, SFS vs theta/i, D vs baseline), and whether it reads the saved sweep results for the heatmap.
+## Web app (step 6): in progress
+**Live: https://coalescent.onrender.com/** (link also in README.md).
+
+**How it works.** Static site with Pyodide: the browser runs the repo's tested `simulator.py` and `stats.py` itself; Render only serves files (no Python on the server).
+- `web/index.html`: page source. Loads Pyodide v0.29.4 (pinned, CDN; Python 3.13, numpy 2.2.5, wasm32) and `loadPackage("numpy")`, fetches `coalescent/__init__.py`, `simulator.py`, `stats.py` and writes them into Pyodide's in-memory filesystem (`/home/pyodide/coalescent/`; `import` only looks there), shows "Running..." and waits 50 ms so the browser repaints before Python blocks, then runs.
+- `build_site.sh`: builds `site/` (gitignored) from `web/index.html` + only those 3 .py files, so the site runs the tested code (no copies) and nothing else (tests, journal, CLAUDE.md) is published.
+- Render static site from the GitHub repo (repo can stay private): root directory blank, build command `bash build_site.sh`, publish directory `site`. Auto-deploys on every push to main (about 1 min), so run the full `pytest` before every push.
+- Local test: `bash build_site.sh && python3 -m http.server 8000 -d site`, open http://localhost:8000 (not file://: browsers block fetch there).
+- `coalescent/__init__.py` must stay free of imports: `reference.py` imports msprime, which the page does not load, and the package init runs before any submodule.
+
+**Step 1 (bare version): done.** One constant and one bottleneck (0.01, 0.01, 50) run, n = 10, theta = 10, seed 2026. Browser (numpy 2.2.5) matches the laptop (numpy 2.5.4) exactly: constant S = 44, D = 1.7748; bottleneck S = 22, D = -0.2425. So the same seed gives the same numbers in both.
+
+**int32 fix (commit db02b6b).** The live page first failed in `place_mutations`: `TypeError: Cannot cast array data from dtype('int64') to dtype('int32') according to the rule 'safe'` at `np.repeat`. `rng.poisson` returns int64; `np.repeat` needs `np.intp`, which is int32 on wasm32 (int64 on the 64-bit laptop, so all 580 tests passed). Fix: `rng.poisson(...).astype(np.intp)` (no-op on 64-bit; counts are far below 2^31). Laptop values unchanged, 580 tests pass, verified locally and live in headless Chrome. No test can catch this on a 64-bit machine; the live page is the check. Lesson: same as before, a test only catches a bug its platform/inputs exercise.
+
+**Next steps (smallest first; build and deploy after each, check the live page before moving on):**
+1. Inputs: n, theta, t_end, duration, lam, reps, seed. "Running..." must appear before the simulation starts.
+2. Numbers: for bottleneck and constant-size baseline (same n, theta): mean D +/- SE, z-score for the difference, fraction of runs with S = 0 (D is NaN there).
+3. Plots: D histogram (bottleneck vs baseline) with the numbers above next to it; mean SFS / (theta/i) vs baseline; compact haplotype matrix of one run.
+4. Explanation text at the top: the question and how to read the plots (D > 0 here = shortage of rare variants, not excess intermediate; see step 5 findings).
+5. Sweep tab: heatmap read from `results/sweep.csv` (copy it in `build_site.sh`); never rerun the sweep in the browser (72 s natively, minutes in wasm).
+6. Styling. Later: Web Worker so long runs do not freeze the page, maybe draw the tree.
 
 Loose ends (none blocks the web app):
 - Commit the sweep work: `coalescent/sweep.py`, `coalescent/figures.py`, `tests/test_sweep.py`, `results/*.csv` (not pilots), `figures/` (about 1 MB of PNGs; or regenerate from CSVs), CLAUDE.md.
@@ -162,7 +181,7 @@ Loose ends (none blocks the web app):
 3. msprime comparison (done)
 4. Bottleneck (done)
 5. Parameter sweep (done)
-6. Web app (next)
+6. Web app (in progress: step 1 live, see above)
 
 ## Working rules
 - Build the smallest working version first, then extend it.
