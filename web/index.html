@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coalescent Bottleneck Simulator</title>
+  <!-- Pinned Pyodide version: Python 3.13 + numpy compiled to WebAssembly -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.29.4/full/pyodide.js"></script>
+</head>
+<body>
+  <h1>Coalescent bottleneck simulator (step 1: bare version)</h1>
+  <p>One run, n = 10, theta = 10, seed 2026. Laptop (numpy 2.5.4) gives:
+     constant S = 44, D = 1.7748; bottleneck (0.01, 0.01, 50) S = 22, D = -0.2425.</p>
+  <pre id="out">Loading Python (first visit downloads ~10 MB)...</pre>
+
+  <script>
+    const out = document.getElementById("out");
+    const log = (msg) => { out.textContent += "\n" + msg; };
+
+    // The three files Python needs. Copied into Pyodide's in-memory filesystem
+    // because `import` only looks there, not at the web server.
+    const FILES = ["__init__.py", "simulator.py", "stats.py"];
+
+    async function main() {
+      const py = await loadPyodide();
+      await py.loadPackage("numpy");
+      log("Python and numpy loaded.");
+
+      py.FS.mkdirTree("/home/pyodide/coalescent");   // /home/pyodide is on sys.path
+      for (const f of FILES) {
+        const res = await fetch("coalescent/" + f);
+        // Without this check a 404 page would be written into the .py file
+        if (!res.ok) throw new Error(`could not fetch coalescent/${f}: HTTP ${res.status}`);
+        py.FS.writeFile("/home/pyodide/coalescent/" + f, await res.text());
+      }
+      log("Copied " + FILES.join(", ") + " into Pyodide.");
+
+      // Show "Running..." BEFORE the simulation: Python blocks the page, so give
+      // the browser one moment to repaint first.
+      log("Running...");
+      await new Promise((r) => setTimeout(r, 50));
+
+      const result = py.runPython(`
+import numpy as np
+from coalescent.simulator import Bottleneck, simulate
+from coalescent.stats import segregating_sites, tajimas_d
+
+lines = [f"numpy {np.__version__}"]
+for label, b in [("constant", None), ("bottleneck (0.01, 0.01, 50)", Bottleneck(0.01, 0.01, 50.0))]:
+    m = simulate(10, 10.0, b, rng=2026)
+    lines.append(f"{label}: S = {segregating_sites(m)}, D = {tajimas_d(m):.4f}")
+"\\n".join(lines)
+`);
+      log(result);
+    }
+
+    main().catch((err) => log("ERROR: " + err));
+  </script>
+</body>
+</html>
