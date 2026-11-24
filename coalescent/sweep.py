@@ -92,8 +92,12 @@ def grid(name="main"):
     raise ValueError(f"unknown grid {name!r}; choose from {sorted(GRID_DEFAULTS)}")
 
 
-def run_setting(n, theta, bottleneck, reps, rng):
-    """Simulate `reps` replicates and summarise D, S = 0 and the SFS (one dict)."""
+def run_setting(n, theta, bottleneck, reps, rng, return_d=False):
+    """Simulate `reps` replicates and summarise D, S = 0 and the SFS (one dict).
+
+    return_d=True also returns the per-run D values (S = 0 runs dropped) under "d", for
+    the web page's histogram. Off by default: write_csv rejects unknown keys.
+    """
     d = np.empty(reps)
     s = np.empty(reps, dtype=int)
     sfs = np.empty((reps, n - 1))
@@ -105,7 +109,7 @@ def run_setting(n, theta, bottleneck, reps, rng):
 
     d_valid = d[~np.isnan(d)]
     n_valid = len(d_valid)
-    return {
+    summary = {
         "reps": reps,
         "n_valid_d": n_valid,
         "frac_s0": float(np.mean(s == 0)),
@@ -115,6 +119,9 @@ def run_setting(n, theta, bottleneck, reps, rng):
         "sfs": sfs.mean(axis=0),
         "se_sfs": sfs.std(axis=0, ddof=1) / math.sqrt(reps),  # SE of each class mean, over runs
     }
+    if return_d:
+        summary["d"] = d_valid
+    return summary
 
 
 def z_vs_baseline(mean, se, base_mean, base_se):

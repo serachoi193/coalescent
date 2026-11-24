@@ -83,3 +83,13 @@ def test_se_sfs_is_sd_over_runs_divided_by_sqrt_reps():
     sfs = np.array([site_frequency_spectrum(simulate(10, 10.0, b, rng)) for _ in range(reps)])
     np.testing.assert_allclose(result["sfs"], sfs.mean(axis=0))
     np.testing.assert_allclose(result["se_sfs"], sfs.std(axis=0, ddof=1) / np.sqrt(reps))
+
+
+def test_run_setting_return_d():
+    """Default has no "d" (write_csv rejects unknown keys); return_d=True gives the valid D values."""
+    plain = run_setting(10, 10.0, None, 50, np.random.default_rng(0))
+    with_d = run_setting(10, 10.0, None, 50, np.random.default_rng(0), return_d=True)
+    assert "d" not in plain
+    assert len(with_d["d"]) == with_d["n_valid_d"]
+    assert not np.isnan(with_d["d"]).any()
+    assert with_d["d"].mean() == pytest.approx(plain["mean_d"])

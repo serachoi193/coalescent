@@ -17,6 +17,16 @@
     table { border-collapse: collapse; margin-top: 0.5rem; }
     th, td { padding: 0.25rem 0.8rem; text-align: right; border-bottom: 1px solid #ddd; }
     th:first-child, td:first-child { text-align: left; }
+    /* Plots: one fixed color per group in every plot (blue = bottleneck, orange = constant size) */
+    :root { --bott: #2a78d6; --base: #eb6834; --ink2: #52514e; --grid: #e4e3df; }
+    h2 { font-size: 1.1rem; margin: 1.6rem 0 0.2rem; }
+    .legend { display: flex; gap: 1.2rem; font-size: 0.9rem; color: var(--ink2); margin: 0.2rem 0; }
+    .legend span::before { content: ""; display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px;
+                           margin-right: 0.35rem; vertical-align: -0.1rem; background: var(--c); }
+    .note { font-size: 0.9rem; color: var(--ink2); margin-top: 0.2rem; }
+    svg.plot { width: 100%; height: auto; display: block; font-size: 12px; }
+    svg.plot text { fill: var(--ink2); }
+    svg.plot .hit:hover { fill: rgba(0, 0, 0, 0.06); }
   </style>
 </head>
 <body>
@@ -110,7 +120,102 @@
         </table>
         <p><b>z for the difference</b> (bottleneck - constant) / sqrt(SE&sup2; + SE&sup2;) = <b>${fmt(out.z, 2)}</b>
            ${Math.abs(out.z) > 3 ? "(|z| > 3: different)" : Number.isNaN(out.z) ? "" : "(|z| &le; 3: not distinguishable)"}</p>
-        <p>D is NaN when S = 0, so those runs are left out of mean D.</p>`;
+        <p>D is NaN when S = 0, so those runs are left out of mean D.</p>
+        ${histPlot(out)}
+        ${sfsPlot(out)}`;
+    }
+
+    // ---------- plots (plain SVG; hover a bin or a point for its values) ----------
+    const W = 640, H = 300, M = { left: 56, right: 16, top: 14, bottom: 44 };
+
+    // About `count` round tick values covering [lo, hi].
+    function ticks(lo, hi, count = 6) {
+      const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+      const out = [];
+      for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(10));
+      return out;
+    }
+
+    // Axes, grid lines and axis titles; returns the SVG pieces as a string.
+    function frame(x, y, xTicks, yTicks, xTitle, yTitle, xLabel = (t) => t) {
+      const b = H - M.bottom;
+      let s = yTicks.map((t) => `<line x1="${M.left}" x2="${W - M.right}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>
+        <text x="${M.left - 6}" y="${y(t) + 4}" text-anchor="end">${t}</text>`).join("");
+      s += xTicks.map((t) => `<text x="${x(t)}" y="${b + 16}" text-anchor="middle">${xLabel(t)}</text>`).join("");
+      s += `<line x1="${M.left}" x2="${W - M.right}" y1="${b}" y2="${b}" stroke="var(--ink2)"/>
+        <text x="${(M.left + W - M.right) / 2}" y="${H - 6}" text-anchor="middle">${xTitle}</text>
+        <text transform="translate(14 ${(M.top + b) / 2}) rotate(-90)" text-anchor="middle">${yTitle}</text>`;
+      return s;
+    }
+
+    const legend = (bLabel, cLabel) => `<div class="legend">
+      <span style="--c: var(--bott)">${bLabel}</span><span style="--c: var(--base)">${cLabel}</span></div>`;
+
+    // Histogram of D: the two groups as step outlines over shared bins, mean D as dashed lines.
+    function histPlot(out) {
+      const e = out.hist_edges;
+      if (e.length === 0) return `<h2>Tajima's D</h2><p class="note">No run has S &gt; 0, so there is no D to plot.</p>`;
+      const groups = [["bottleneck", out.bottleneck, "var(--bott)"], ["constant size", out.baseline, "var(--base)"]];
+      const yMax = Math.max(...out.bottleneck.hist, ...out.baseline.hist) * 1.08;
+      const x = (v) => M.left + (v - e[0]) / (e[e.length - 1] - e[0]) * (W - M.left - M.right);
+      const y = (v) => H - M.bottom - v / yMax * (H - M.top - M.bottom);
+      let s = frame(x, y, ticks(e[0], e[e.length - 1]), ticks(0, yMax, 4), "Tajima's D", "density");
+      for (const [, g, color] of groups) {
+        // Step outline: across each bin at its height, closed down to the baseline at both ends.
+        let d = `M${x(e[0])},${y(0)}`;
+        g.hist.forEach((h, i) => { d += ` L${x(e[i])},${y(h)} L${x(e[i + 1])},${y(h)}`; });
+        d += ` L${x(e[e.length - 1])},${y(0)}`;
+        s += `<path d="${d}" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
+      }
+      for (const [, g, color] of groups) {
+        if (Number.isNaN(g.mean_d)) continue;
+        s += `<line x1="${x(g.mean_d)}" x2="${x(g.mean_d)}" y1="${M.top}" y2="${H - M.bottom}"
+                stroke="${color}" stroke-width="2" stroke-dasharray="5 4"/>`;
+      }
+      // Invisible bins on top for hover tooltips.
+      e.slice(0, -1).forEach((lo, i) => {
+        s += `<rect class="hit" x="${x(lo)}" y="${M.top}" width="${x(e[i + 1]) - x(lo)}" height="${H - M.top - M.bottom}" fill="transparent">
+          <title>D ${fmt(lo, 2)} to ${fmt(e[i + 1], 2)}\nbottleneck: ${fmt(out.bottleneck.hist[i])}\nconstant size: ${fmt(out.baseline.hist[i])}</title></rect>`;
+      });
+      return `<h2>Tajima's D across runs</h2>
+        ${legend(`bottleneck (mean ${fmt(out.bottleneck.mean_d)})`, `constant size (mean ${fmt(out.baseline.mean_d)})`)}
+        <svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Histogram of Tajima's D, bottleneck vs constant size">${s}</svg>
+        <p class="note">Dashed lines: mean D of each group. Both histograms are densities (area 1), so they compare
+           even when S = 0 drops a different number of runs. Runs with S = 0 are not shown.</p>`;
+    }
+
+    // Mean SFS / (theta / i) for each class i, with +/- 2 SE error bars; 1 = constant-size expectation.
+    function sfsPlot(out) {
+      const b = out.bottleneck, c = out.baseline, k = b.sfs_ratio.length;
+      if (b.sfs_ratio.some(Number.isNaN)) return `<h2>Site frequency spectrum</h2><p class="note">theta = 0: no mutations, so the SFS ratio is undefined.</p>`;
+      const top = Math.max(1.2, ...b.sfs_ratio.map((r, i) => r + b.sfs_ratio_2se[i]), ...c.sfs_ratio.map((r, i) => r + c.sfs_ratio_2se[i]));
+      const x = (i) => M.left + (i - 0.5) / k * (W - M.left - M.right);   // class i (1..k) at the centre of its slot
+      const y = (v) => H - M.bottom - v / top * (H - M.top - M.bottom);
+      const classes = Array.from({ length: k }, (_, j) => j + 1);
+      // Fewer x labels when n is large, so they do not overlap.
+      const every = Math.ceil(k / 15);
+      let s = frame(x, y, classes.filter((i) => i === 1 || i % every === 0), ticks(0, top, 5),
+                    "derived allele count i (out of n = " + (k + 1) + ")", "mean SFS / (theta / i)");
+      s += `<line x1="${M.left}" x2="${W - M.right}" y1="${y(1)}" y2="${y(1)}" stroke="var(--ink2)" stroke-dasharray="5 4"/>`;
+      const dx = Math.min(8, (W - M.left - M.right) / k / 5);
+      for (const [g, color, off, name] of [[b, "var(--bott)", -dx, "bottleneck"], [c, "var(--base)", dx, "constant size"]]) {
+        g.sfs_ratio.forEach((r, j) => {
+          const cx = x(j + 1) + off, lo = y(r - g.sfs_ratio_2se[j]), hi = y(r + g.sfs_ratio_2se[j]);
+          s += `<g><title>${name}, i = ${j + 1}: ${fmt(r)} &plusmn; ${fmt(g.sfs_ratio_2se[j])}</title>
+            <line x1="${cx}" x2="${cx}" y1="${lo}" y2="${hi}" stroke="${color}" stroke-width="1.5"/>
+            <line x1="${cx - 3}" x2="${cx + 3}" y1="${lo}" y2="${lo}" stroke="${color}" stroke-width="1.5"/>
+            <line x1="${cx - 3}" x2="${cx + 3}" y1="${hi}" y2="${hi}" stroke="${color}" stroke-width="1.5"/>
+            <circle cx="${cx}" cy="${y(r)}" r="${k > 20 ? 3 : 4.5}" fill="${color}" stroke="#fff" stroke-width="1.5"/>
+            <circle cx="${cx}" cy="${y(r)}" r="10" fill="transparent"/></g>`;
+        });
+      }
+      return `<h2>Site frequency spectrum relative to constant size</h2>
+        ${legend("bottleneck", "constant size")}
+        <svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean SFS divided by theta over i, bottleneck vs constant size">${s}</svg>
+        <p class="note">Each point is the mean number of sites where i of the n samples carry the derived allele,
+           divided by its constant-size expectation theta / i, so the dashed line at 1 is what a stable population gives.
+           Bars: &plusmn; 2 SE over runs. Below 1 at i = 1: fewer singletons (rare variants) than expected.</p>`;
     }
 
     async function run(event) {
