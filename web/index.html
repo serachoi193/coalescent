@@ -6,26 +6,57 @@
   <title>Coalescent Bottleneck Simulator</title>
   <!-- Pinned Pyodide version: Python 3.13 + numpy compiled to WebAssembly -->
   <script src="https://cdn.jsdelivr.net/pyodide/v0.29.4/full/pyodide.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 1.5rem auto; padding: 0 1rem; background: #fff; color: #222; }
+    form { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.6rem 1rem; }
+    label { display: flex; flex-direction: column; font-size: 0.9rem; }
+    input { font: inherit; padding: 0.2rem; }
+    button { grid-column: 1 / -1; justify-self: start; font: inherit; padding: 0.3rem 1rem; }
+    #status { margin: 1rem 0; font-weight: 600; }
+    #status.error { color: #b00020; }
+    table { border-collapse: collapse; margin-top: 0.5rem; }
+    th, td { padding: 0.25rem 0.8rem; text-align: right; border-bottom: 1px solid #ddd; }
+    th:first-child, td:first-child { text-align: left; }
+  </style>
 </head>
 <body>
-  <h1>Coalescent bottleneck simulator (step 1: bare version)</h1>
-  <p>One run, n = 10, theta = 10, seed 2026. Laptop (numpy 2.5.4) gives:
-     constant S = 44, D = 1.7748; bottleneck (0.01, 0.01, 50) S = 22, D = -0.2425.</p>
-  <pre id="out">Loading Python (first visit downloads ~10 MB)...</pre>
+  <h1>Coalescent bottleneck simulator</h1>
+
+  <!-- novalidate: skip the browser's own min/max popups so Python's checks (and messages) are the only ones -->
+  <form id="form" novalidate>
+    <!-- id = the argument name of coalescent.web.compare; the order here is the call order -->
+    <label>n (samples)    <input id="n"        type="number" value="10"   min="4" max="100" step="1"></label>
+    <label>theta          <input id="theta"    type="number" value="10"   min="0" step="any"></label>
+    <label>t_end          <input id="t_end"    type="number" value="0.1"  min="0" step="any"></label>
+    <label>duration       <input id="duration" type="number" value="0.05" min="0" step="any"></label>
+    <label>lam (N0 / N_b) <input id="lam"      type="number" value="10"   step="any"></label>
+    <label>reps (max 5000)<input id="reps"     type="number" value="1000" min="2" max="5000" step="1"></label>
+    <label>seed           <input id="seed"     type="number" value="2026" min="0" step="1"></label>
+    <button id="run" type="submit" disabled>Run</button>
+  </form>
+
+  <div id="status">Loading Python (first visit downloads ~10 MB)...</div>
+  <div id="results"></div>
 
   <script>
-    const out = document.getElementById("out");
-    const log = (msg) => { out.textContent += "\n" + msg; };
-
-    // The three files Python needs. Copied into Pyodide's in-memory filesystem
+    const INPUTS = ["n", "theta", "t_end", "duration", "lam", "reps", "seed"];
+    // Python files the browser needs, copied into Pyodide's in-memory filesystem
     // because `import` only looks there, not at the web server.
-    const FILES = ["__init__.py", "simulator.py", "stats.py"];
+    const FILES = ["__init__.py", "simulator.py", "stats.py", "sweep.py", "web.py"];
 
-    async function main() {
+    const statusBox = document.getElementById("status");
+    const results = document.getElementById("results");
+    const button = document.getElementById("run");
+    let compare;  // Python function coalescent.web.compare_or_error, set once Python is ready
+
+    function setStatus(msg, isError = false) {
+      statusBox.textContent = msg;
+      statusBox.className = isError ? "error" : "";
+    }
+
+    async function loadPython() {
       const py = await loadPyodide();
       await py.loadPackage("numpy");
-      log("Python and numpy loaded.");
-
       py.FS.mkdirTree("/home/pyodide/coalescent");   // /home/pyodide is on sys.path
       for (const f of FILES) {
         const res = await fetch("coalescent/" + f);
@@ -33,28 +64,62 @@
         if (!res.ok) throw new Error(`could not fetch coalescent/${f}: HTTP ${res.status}`);
         py.FS.writeFile("/home/pyodide/coalescent/" + f, await res.text());
       }
-      log("Copied " + FILES.join(", ") + " into Pyodide.");
-
-      // Show "Running..." BEFORE the simulation: Python blocks the page, so give
-      // the browser one moment to repaint first.
-      log("Running...");
-      await new Promise((r) => setTimeout(r, 50));
-
-      const result = py.runPython(`
-import numpy as np
-from coalescent.simulator import Bottleneck, simulate
-from coalescent.stats import segregating_sites, tajimas_d
-
-lines = [f"numpy {np.__version__}"]
-for label, b in [("constant", None), ("bottleneck (0.01, 0.01, 50)", Bottleneck(0.01, 0.01, 50.0))]:
-    m = simulate(10, 10.0, b, rng=2026)
-    lines.append(f"{label}: S = {segregating_sites(m)}, D = {tajimas_d(m):.4f}")
-"\\n".join(lines)
-`);
-      log(result);
+      // A handle to the Python function; calling it from JS runs Python.
+      compare = py.pyimport("coalescent.web").compare_or_error;
+      button.disabled = false;
+      setStatus("Ready. Set the inputs and press Run.");
     }
 
-    main().catch((err) => log("ERROR: " + err));
+    const fmt = (x, digits = 3) => Number.isNaN(x) ? "n/a" : x.toFixed(digits);
+
+    function show(out) {
+      const row = (label, s) => `<tr><td>${label}</td><td>${fmt(s.mean_d)} &plusmn; ${fmt(s.se_d)}</td>
+        <td>${fmt(s.frac_s0)}</td><td>${s.n_valid_d}</td><td>${fmt(s.mean_s, 2)}</td></tr>`;
+      results.innerHTML = `
+        <table>
+          <tr><th></th><th>mean D &plusmn; SE</th><th>fraction S = 0</th><th>runs with D</th><th>mean S</th></tr>
+          ${row("bottleneck", out.bottleneck)}
+          ${row("constant size", out.baseline)}
+        </table>
+        <p><b>z for the difference</b> (bottleneck - constant) / sqrt(SE&sup2; + SE&sup2;) = <b>${fmt(out.z, 2)}</b>
+           ${Math.abs(out.z) > 3 ? "(|z| > 3: different)" : Number.isNaN(out.z) ? "" : "(|z| &le; 3: not distinguishable)"}</p>
+        <p>D is NaN when S = 0, so those runs are left out of mean D.</p>`;
+    }
+
+    async function run(event) {
+      event.preventDefault();          // stop the form from reloading the page
+      // 1. Read each box as a JS number (valueAsNumber: NaN if the box is empty).
+      const args = INPUTS.map((id) => document.getElementById(id).valueAsNumber);
+
+      // 2. Show "Running..." BEFORE Python starts: Python blocks the page, so give
+      //    the browser one moment to repaint first.
+      button.disabled = true;
+      results.innerHTML = "";
+      setStatus("Running...");
+      await new Promise((r) => setTimeout(r, 50));
+
+      try {
+        // 3. Call Python with the numbers. Pyodide converts each: whole numbers -> int,
+        //    others -> float, NaN -> float('nan').
+        const proxy = compare(...args);
+        // 4. Convert the returned Python dict to a JS object, then free the Python copy.
+        const out = proxy.toJs({ dict_converter: Object.fromEntries });
+        proxy.destroy();
+        if (out.error) {
+          setStatus("Input error: " + out.error, true);   // ValueError message from Python
+        } else {
+          setStatus(`Done in ${out.seconds.toFixed(1)} s.`);
+          show(out);
+        }
+      } catch (err) {
+        setStatus("Unexpected error: " + err, true);       // anything that is not a ValueError
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.getElementById("form").addEventListener("submit", run);
+    loadPython().catch((err) => setStatus("Could not load Python: " + err, true));
   </script>
 </body>
 </html>
