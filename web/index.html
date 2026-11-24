@@ -22,6 +22,33 @@
 <body>
   <h1>Coalescent bottleneck simulator</h1>
 
+  <section id="about">
+    <p><b>Question.</b> How do the severity, duration and timing of a population bottleneck change
+       Tajima's D, compared to a population that stayed the same size?</p>
+    <p>Each run simulates the genealogy of n samples backward in time, places mutations on its
+       branches (mutation rate theta), and computes D. The page runs many replicates with the
+       bottleneck and the same number without it (constant size, same n and theta), then compares
+       mean D.</p>
+    <p><b>Bottleneck parameters</b> (time in coalescent units, counted back from the present):</p>
+    <ul>
+      <li><b>t_end</b>: how long ago the bottleneck ended (0 = it lasted until the present).</li>
+      <li><b>duration</b>: how long it lasted.</li>
+      <li><b>lam</b> = N0 / N_b: how many times smaller the population was during it. Lineages merge
+          lam times faster inside it. lam &gt; 1 is a bottleneck, lam = 1 means no change, lam &lt; 1
+          is an expansion.</li>
+    </ul>
+    <p><b>Compare to the baseline, not to 0.</b> Even without a bottleneck, mean D is about
+       <b>-0.08</b> for n = 10, not exactly 0. So the bottleneck's effect is the difference from
+       the simulated constant-size baseline, and the z-score measures that difference
+       (|z| &gt; 3: a real difference).</p>
+    <p><b>What D &gt; 0 means here.</b> A recent, mild bottleneck can give D &gt; 0. That comes from a
+       <i>shortage of rare variants</i> (singletons), not an excess of intermediate-frequency
+       ones. The bottleneck merges lineages near the present, which shortens the external
+       branches where singletons arise and leaves the deeper tree unchanged. A severe or long
+       bottleneck instead gives D &lt; 0: only 1-2 lineages leave it, so the tree is star-like with
+       an excess of singletons.</p>
+  </section>
+
   <!-- novalidate: skip the browser's own min/max popups so Python's checks (and messages) are the only ones -->
   <form id="form" novalidate>
     <!-- id = the argument name of coalescent.web.compare; the order here is the call order -->
