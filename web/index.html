@@ -7,32 +7,84 @@
   <!-- Pinned Pyodide version: Python 3.13 + numpy compiled to WebAssembly -->
   <script src="https://cdn.jsdelivr.net/pyodide/v0.29.4/full/pyodide.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 1.5rem auto; padding: 0 1rem; background: #fff; color: #222; }
-    form { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.6rem 1rem; }
-    label { display: flex; flex-direction: column; font-size: 0.9rem; }
-    input { font: inherit; padding: 0.2rem; }
-    button { grid-column: 1 / -1; justify-self: start; font: inherit; padding: 0.3rem 1rem; }
-    #status { margin: 1rem 0; font-weight: 600; }
-    #status.error { color: #b00020; }
-    table { border-collapse: collapse; margin-top: 0.5rem; }
-    th, td { padding: 0.25rem 0.8rem; text-align: right; border-bottom: 1px solid #ddd; }
-    th:first-child, td:first-child { text-align: left; }
-    /* Plots: one fixed color per group in every plot (blue = bottleneck, orange = constant size) */
-    :root { --bott: #2a78d6; --base: #eb6834; --ink2: #52514e; --grid: #e4e3df; }
-    h2 { font-size: 1.1rem; margin: 1.6rem 0 0.2rem; }
-    .legend { display: flex; gap: 1.2rem; font-size: 0.9rem; color: var(--ink2); margin: 0.2rem 0; }
+    :root {
+      color-scheme: light;
+      --page: #f6f6f4; --card: #fff; --line: #e2e1dc;
+      --ink: #1d1d1b; --ink2: #52514e; --accent: #2a78d6; --error: #b00020;
+      /* Plots: one fixed color per group in every plot (blue = bottleneck, orange = constant size) */
+      --bott: #2a78d6; --base: #eb6834; --grid: #e4e3df;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink);
+           font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem 3rem; }
+    h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 0.3rem; }
+    .subtitle { color: var(--ink2); margin: 0 0 1.5rem; }
+    h2 { font-size: 1.15rem; margin: 0 0 0.6rem; }
+    p, ul { margin: 0 0 0.8rem; }
+    p:last-child, ul:last-child { margin-bottom: 0; }
+    li { margin-bottom: 0.25rem; }
+
+    /* Each section is a card, with clear space between them */
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 1.25rem 1.4rem; margin-bottom: 1.25rem; }
+
+    /* Inputs: three groups, each a grid of labelled boxes */
+    .groups { display: grid; gap: 1rem; }
+    fieldset { border: 0; margin: 0; padding: 0; }
+    legend { font-weight: 600; font-size: 0.95rem; padding: 0; margin-bottom: 0.4rem; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.75rem 1rem; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.92rem; }
+    .hint { color: var(--ink2); font-size: 0.8rem; }
+    input { font: inherit; width: 100%; padding: 0.45rem 0.55rem; border: 1px solid #c9c8c2;
+            border-radius: 6px; background: #fff; color: var(--ink); }
+    input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+    button { font: inherit; font-weight: 600; margin-top: 1.1rem; padding: 0.55rem 1.6rem; border: 0;
+             border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+    button:hover:not(:disabled) { background: #1c5cab; }
+    button:disabled { background: #a9a8a2; cursor: not-allowed; }
+
+    #status { margin: 0 0 1.25rem; padding: 0.6rem 0.9rem; border-radius: 6px; font-weight: 600;
+              background: #eaf2fc; color: #184f95; }
+    #status.error { background: #fdecee; color: var(--error); }
+
+    /* Results table: scrolls sideways on its own if it does not fit (never the page) */
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    th, td { padding: 0.45rem 0.7rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { font-size: 0.85rem; color: var(--ink2); font-weight: 600; }
+    th:first-child, td:first-child { text-align: left; padding-left: 0; }
+    .z { margin-top: 1rem; }
+
+    .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; font-size: 0.9rem; color: var(--ink2); margin: 0 0 0.4rem; }
     .legend span::before { content: ""; display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px;
                            margin-right: 0.35rem; vertical-align: -0.1rem; background: var(--c); }
-    .note { font-size: 0.9rem; color: var(--ink2); margin-top: 0.2rem; }
+    .note { font-size: 0.88rem; color: var(--ink2); margin-top: 0.6rem; }
     svg.plot { width: 100%; height: auto; display: block; font-size: 12px; }
     svg.plot text { fill: var(--ink2); }
     svg.plot .hit:hover { fill: rgba(0, 0, 0, 0.06); }
+
+    @media (max-width: 560px) {
+      main { padding: 1.25rem 1rem 2rem; }   /* 16px side gutter */
+      h1 { font-size: 1.45rem; }
+      .card { padding: 1rem; }
+      .fields { grid-template-columns: 1fr 1fr; }
+      button { width: 100%; }
+      /* Plots are drawn 400 units wide on narrow screens (see show()), so 13px text lands at ~11px */
+      svg.plot { font-size: 13px; }
+      /* let headers and row labels wrap, tighter cells, so the table fits a phone */
+      th, td:first-child { white-space: normal; }
+      th, td { padding: 0.4rem 0.3rem; font-size: 0.82rem; }
+      .wide-only { display: none; }   /* "runs with D" repeats "fraction S = 0"; drop it on phones */
+    }
   </style>
 </head>
 <body>
+<main>
   <h1>Coalescent bottleneck simulator</h1>
+  <p class="subtitle">How a population bottleneck shifts Tajima's D and the site frequency spectrum</p>
 
-  <section id="about">
+  <section id="about" class="card">
     <p><b>Question.</b> How do the severity, duration and timing of a population bottleneck change
        Tajima's D, compared to a population that stayed the same size?</p>
     <p>Each run simulates the genealogy of n samples backward in time, places mutations on its
@@ -60,20 +112,39 @@
   </section>
 
   <!-- novalidate: skip the browser's own min/max popups so Python's checks (and messages) are the only ones -->
-  <form id="form" novalidate>
-    <!-- id = the argument name of coalescent.web.compare; the order here is the call order -->
-    <label>n (samples)    <input id="n"        type="number" value="10"   min="4" max="100" step="1"></label>
-    <label>theta          <input id="theta"    type="number" value="10"   min="0" step="any"></label>
-    <label>t_end          <input id="t_end"    type="number" value="0.1"  min="0" step="any"></label>
-    <label>duration       <input id="duration" type="number" value="0.05" min="0" step="any"></label>
-    <label>lam (N0 / N_b) <input id="lam"      type="number" value="10"   step="any"></label>
-    <label>reps (max 5000)<input id="reps"     type="number" value="1000" min="2" max="5000" step="1"></label>
-    <label>seed           <input id="seed"     type="number" value="2026" min="0" step="1"></label>
+  <form id="form" class="card" novalidate>
+    <h2>Settings</h2>
+    <!-- Each input id = an argument name of coalescent.web.compare; INPUTS (in the script) sets the call order -->
+    <div class="groups">
+      <fieldset>
+        <legend>Sample</legend>
+        <div class="fields">
+          <label>n (samples)    <input id="n"     type="number" value="10" min="4" max="100" step="1" inputmode="numeric"><span class="hint">4 to 100</span></label>
+          <label>theta          <input id="theta" type="number" value="10" min="0" step="any" inputmode="decimal"><span class="hint">mutation rate, 4N0&mu;</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Bottleneck</legend>
+        <div class="fields">
+          <label>t_end          <input id="t_end"    type="number" value="0.1"  min="0" step="any" inputmode="decimal"><span class="hint">ended this long ago</span></label>
+          <label>duration       <input id="duration" type="number" value="0.05" min="0" step="any" inputmode="decimal"><span class="hint">how long it lasted</span></label>
+          <label>lam (N0 / N_b) <input id="lam"      type="number" value="10"   step="any" inputmode="decimal"><span class="hint">&gt; 1 = smaller population</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Run</legend>
+        <div class="fields">
+          <label>reps           <input id="reps" type="number" value="1000" min="2" max="5000" step="1" inputmode="numeric"><span class="hint">runs per group, max 5000</span></label>
+          <label>seed           <input id="seed" type="number" value="2026" min="0" step="1" inputmode="numeric"><span class="hint">same seed, same result</span></label>
+        </div>
+      </fieldset>
+    </div>
     <button id="run" type="submit" disabled>Run</button>
   </form>
 
   <div id="status">Loading Python (first visit downloads ~10 MB)...</div>
   <div id="results"></div>
+</main>
 
   <script>
     const INPUTS = ["n", "theta", "t_end", "duration", "lam", "reps", "seed"];
@@ -110,23 +181,32 @@
     const fmt = (x, digits = 3) => Number.isNaN(x) ? "n/a" : x.toFixed(digits);
 
     function show(out) {
+      const narrow = results.clientWidth < 500;
+      W = narrow ? 400 : 640;
+      H = narrow ? 320 : 300;
       const row = (label, s) => `<tr><td>${label}</td><td>${fmt(s.mean_d)} &plusmn; ${fmt(s.se_d)}</td>
-        <td>${fmt(s.frac_s0)}</td><td>${s.n_valid_d}</td><td>${fmt(s.mean_s, 2)}</td></tr>`;
+        <td>${fmt(s.frac_s0)}</td><td class="wide-only">${s.n_valid_d}</td><td>${fmt(s.mean_s, 2)}</td></tr>`;
       results.innerHTML = `
-        <table>
-          <tr><th></th><th>mean D &plusmn; SE</th><th>fraction S = 0</th><th>runs with D</th><th>mean S</th></tr>
+        <section class="card">
+        <h2>Results</h2>
+        <div class="table-wrap"><table>
+          <tr><th></th><th>mean D &plusmn; SE</th><th>fraction S = 0</th><th class="wide-only">runs with D</th><th>mean S</th></tr>
           ${row("bottleneck", out.bottleneck)}
           ${row("constant size", out.baseline)}
-        </table>
-        <p><b>z for the difference</b> (bottleneck - constant) / sqrt(SE&sup2; + SE&sup2;) = <b>${fmt(out.z, 2)}</b>
+        </table></div>
+        <p class="z"><b>z for the difference</b> (bottleneck - constant) / sqrt(SE&sup2; + SE&sup2;) = <b>${fmt(out.z, 2)}</b>
            ${Math.abs(out.z) > 3 ? "(|z| > 3: different)" : Number.isNaN(out.z) ? "" : "(|z| &le; 3: not distinguishable)"}</p>
-        <p>D is NaN when S = 0, so those runs are left out of mean D.</p>
-        ${histPlot(out)}
-        ${sfsPlot(out)}`;
+        <p class="note">D is NaN when S = 0, so those runs are left out of mean D.</p>
+        </section>
+        <section class="card">${histPlot(out)}</section>
+        <section class="card">${sfsPlot(out)}</section>`;
     }
 
     // ---------- plots (plain SVG; hover a bin or a point for its values) ----------
-    const W = 640, H = 300, M = { left: 56, right: 16, top: 14, bottom: 44 };
+    // Plot size in SVG units. show() picks a narrower, taller plot on phones, so the text
+    // (which shrinks with the SVG) stays readable and labels do not collide.
+    let W = 640, H = 300;
+    const M = { left: 56, right: 16, top: 14, bottom: 44 };
 
     // About `count` round tick values covering [lo, hi].
     function ticks(lo, hi, count = 6) {
@@ -193,9 +273,9 @@
       const x = (i) => M.left + (i - 0.5) / k * (W - M.left - M.right);   // class i (1..k) at the centre of its slot
       const y = (v) => H - M.bottom - v / top * (H - M.top - M.bottom);
       const classes = Array.from({ length: k }, (_, j) => j + 1);
-      // Fewer x labels when n is large, so they do not overlap.
-      const every = Math.ceil(k / 15);
-      let s = frame(x, y, classes.filter((i) => i === 1 || i % every === 0), ticks(0, top, 5),
+      // Fewer x labels when n is large, so they do not overlap: 1, 1 + every, 1 + 2 every, ...
+      const every = Math.ceil(k / (W < 500 ? 10 : 15));
+      let s = frame(x, y, classes.filter((i) => (i - 1) % every === 0), ticks(0, top, 5),
                     "derived allele count i (out of n = " + (k + 1) + ")", "mean SFS / (theta / i)");
       s += `<line x1="${M.left}" x2="${W - M.right}" y1="${y(1)}" y2="${y(1)}" stroke="var(--ink2)" stroke-dasharray="5 4"/>`;
       const dx = Math.min(8, (W - M.left - M.right) / k / 5);
