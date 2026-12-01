@@ -29,7 +29,7 @@
   - mutation test: dividing π by n and not C(n,2) failed the hand-worked test (π = 2.25) and the π mean test (z = 616); SFS and θ_W tests still passed, as expected
 - Finding: mean Tajima's D under constant size is about -0.07 (SE 0.009, SD 0.90), not exactly 0. The numerator π - θ_W averages 0 (z = -0.08); the shift comes from the positive correlation (r = 0.17) between numerator and denominator. So don't z-test mean D against 0. Compare D to msprime (KS test), and compare bottleneck runs to the simulated constant-size baseline, not to 0.
 - `demo.py` (repo root): check-in demo. Runs constant-size replicates (`--n`, `--theta`, `--reps`, `--seed`; defaults 10, 10, 2000, 2026), prints simulated vs. expected S, π, θ_W, D, and plots the mean SFS against θ/i and a histogram of D.
-- Full suite: 580 tests pass (about 90 s). msprime-based files (`test_msprime_comparison.py`, `test_msprime_bottleneck.py`, `test_reference.py`) are marked `slow` (marker registered in `pyproject.toml`): `pytest -m "not slow"` runs the other 509 in about 8 s. Run the full `pytest` before every commit (the t = 0 bug was caught only by msprime).
+- Full suite: 614 tests pass (about 95 s). msprime-based files (`test_msprime_comparison.py`, `test_msprime_bottleneck.py`, `test_reference.py`) are marked `slow` (marker registered in `pyproject.toml`): `pytest -m "not slow"` runs the rest in about 10 s. Run the full `pytest` before every commit (the t = 0 bug was caught only by msprime).
 
 ## msprime comparison (step 3): done
 msprime 1.4.5 (tskit 1.0.4) is installed in `.venv` and listed in `requirements.txt`; `tests/test_setup.py` checks it imports.
@@ -145,6 +145,35 @@ Code: `coalescent/sweep.py` (`.venv/bin/python -m coalescent.sweep [--grid main|
 5. Most negative SFS: singletons 0.36, classes 3-9 about 0.02 (nearly star tree, short, few mutations).
 6. Method lessons: compare to a simulated baseline, not 0 (mean D about -0.08); with many settings use |z| > 3; replicate settings picked for being extreme with a fresh seed (regression to the mean); S = 0 runs make D conditional.
 
+## Detection power (step 5b, the "scale up"): done
+The professor asked to scale the project up (left open); Sera's interpretation: how many independent loci are needed to detect each bottleneck with Tajima's D. Say this in the README and video.
+
+Code: `coalescent/power.py` (`.venv/bin/python -m coalescent.power [--reps --null-reps --seed --out]`), figure `figures/power_vs_loci.png` (`coalescent/figures.py`, `power_vs_loci`). Tests: `tests/test_power.py` (8). Results: `results/power.csv` (commit 3541d23).
+- **Design.** A dataset = L independent loci (own genealogy each; free recombination between, none within), n = 10, theta = 10 per locus. Statistic: mean D over loci with S > 0 (dataset NaN if all S = 0, counts as no rejection). Two-sided test: cutoffs = 2.5% / 97.5% quantiles of a constant-size null with the same n, theta, L. One null per L (5,000 datasets) shared by all settings; 2,000 datasets per (setting, L). Streams: `SeedSequence(2029)` spawned per L, then per null/setting. 18.6 M locus runs, 17.3 min (0.056 ms per run).
+- **Settings** (shift in mean D from the main sweep): no effect (lam 1, d 0; calibration), severe (0.1, 0.05, 100; -1.14), old moderate (1, 0.1, 100; -0.23), weak negative (1, 0.1, 5; -0.06), most positive (0.01, 0.01, 50; +0.43), moderate positive (0.01, 0.01, 5; +0.12), weak positive (0.1, 0.1, 2; +0.04), ancient (10, 0.1, 50; ~0). L in {1, 2, 5, 10, 20, 50, 100, 200, 500}.
+- **Tests:** hand examples (NaN-skipping mean, cutoffs on 0..100 = 2.5 / 97.5, rejection rates), NaN null datasets ignored, calibration per tail (lam 1, d 0, L 10, 2,000 / 2,000: 0.017 low, 0.0285 high; |z| < 4 with SE = sqrt(p(1-p)(1/R + 1/R_null))), severe power > 0.95 at L 10, reproducible, grid format/shared cutoffs/CSV.
+- **Mutation tests (restored):** one-sided cutoff (5% / 100% quantiles): high tail 0, z = -5.1; a total-only check would pass (total still 5%), so tails are checked separately. Null built with 1 locus: low tail 0, z = -5.1 (cutoffs too wide).
+
+**Results (power):**
+| setting | L=1 | 5 | 10 | 20 | 50 | 100 | 200 | 500 |
+|---|---|---|---|---|---|---|---|---|
+| severe | 0.15 | 0.91 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| most positive | 0.25 | 0.36 | 0.49 | 0.67 | 0.92 | 1.00 | 1.00 | 1.00 |
+| old moderate | 0.01 | 0.03 | 0.06 | 0.14 | 0.44 | 0.78 | 0.99 | 1.00 |
+| moderate positive | 0.07 | 0.08 | 0.08 | 0.09 | 0.16 | 0.32 | 0.50 | 0.86 |
+| weak negative | 0.04 | 0.04 | 0.04 | 0.04 | 0.07 | 0.10 | 0.18 | 0.43 |
+| weak positive | 0.08 | 0.06 | 0.06 | 0.07 | 0.07 | 0.12 | 0.14 | 0.27 |
+| no effect | 0.05 | 0.04 | 0.05 | 0.05 | 0.05 | 0.05 | 0.04 | 0.05 |
+| ancient | 0.06 | 0.05 | 0.04 | 0.05 | 0.04 | 0.05 | 0.05 | 0.05 |
+- Calibration: no effect 0.037-0.055, ancient 0.042-0.063, tails balanced; max |z| 2.25 of 18 (no effect L 200: both tails 0.0185, so the shared null's cutoffs were slightly wide there).
+
+**Findings:**
+- Loci for ~90% power span two orders of magnitude: ~5 (severe), ~50 (most positive), ~200 (old moderate), ~500 (moderate positive, 0.86); weak settings < 0.5 at 500. One locus rarely detects anything.
+- Same S-shaped curve shifted along log L: SE of mean D ~ 1/sqrt(L), so half the shift needs ~4x the loci. Position depends on shift / per-locus SD (standardized effect), not the raw shift.
+- Biased test at small L: old moderate power 0.009 at L 1 (< alpha). Its per-locus D is shifted (-0.31 vs -0.07) but narrower (SD 0.67 vs 0.89; 2.5% quantile -1.56 vs -1.73), so fewer datasets reach the null's tails. Weak negative mildly too (0.034-0.044 for L <= 20). Mean shift wins at large L. Guessed mechanism (untested): ~2 lineages left at t_end 1 are forced to merge (lam d = 10), cutting the long, variable deepest branch.
+- D > 0 bottlenecks are detectable: most positive needs ~50 loci, fewer than old moderate.
+- Caveats: independent loci = upper bound (linked loci carry less information); theta and n fixed; mean D is over S > 0 loci (most positive L 1: 2.9% of datasets NaN).
+
 ## Web app (step 6): in progress
 **Live: https://coalescent.onrender.com/** (link also in README.md).
 
@@ -181,7 +210,8 @@ Loose ends (none blocks the web app):
 3. msprime comparison (done)
 4. Bottleneck (done)
 5. Parameter sweep (done)
-6. Web app (done and live; optional extras listed above)
+5b. Detection power across numbers of loci (done; the professor's "scale up")
+6. Web app (done and live; optional extras listed above). NEXT: tabs Explore (current app, unchanged: code and behavior) / Sweep (existing PNGs) / Detect (power results, inline SVG from a precomputed file, nothing simulated in the browser). Tab shell first; guard `results.clientWidth` (0 when the tab is hidden). simulator.py, stats.py and the Explore app must not change. Don't push until each tab is checked locally (Render deploys on push).
 7. README (done, commit fa68081): question, findings, 3 figures, validation tables, install/tests/sweep/app commands, live link, video placeholder `_link coming soon_` (replace when uploaded), Claude Code assistance note.
 8. Video (NEXT SESSION): outline a 5-minute video with Sera. Draft idea: question + hypotheses; model in one picture; validation (msprime table, a mutation-test story e.g. t = 0 bug caught only by msprime); results (heatmap, D rises then falls with lam, lineages leaving); live app demo with 3 settings: severe (0.1, 0.05, 100) D ~ -1.2, recent mild (0.01, 0.01, 50) D ~ +0.46, ancient (10, 0.1, 50) ~ baseline; correction: D > 0 = shortage of rare variants (SFS plot + weighting: pi counts a singleton 0.2 vs 0.56 for i = 5, theta_W counts all sites equally). Possible extra demo: (0.01, 0.1, 50) flips D to -0.55 but S = 0 in 36% of runs (D conditional on S > 0). Then put the video link in README.
 

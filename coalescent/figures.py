@@ -14,6 +14,10 @@ and from the main grid only:
     sfs_ratio.png          mean SFS / (theta / i) +/- 2 SE (over runs) for four settings (near baseline, most
                            positive D, most negative D, t_end = 10), with the baseline's
                            ratio for reference. A ratio of 1 = constant-size expectation.
+and from the power run (results/power.csv, coalescent/power.py), if present:
+    power_vs_loci.png      power (+/- 2 SE) against the number of loci L (log x), one line
+                           per setting; left panel settings that lower D, right that raise D,
+                           no-effect and ancient controls in gray on both; dashed line = alpha.
 """
 
 import csv
@@ -188,9 +192,71 @@ def sfs_ratio(base, rows, theta, out):
     plt.close(fig)
 
 
+# Power figure: settings that lower D (blue) and raise D (red), light -> dark = weak -> strong
+# (ordinal ramps; lightest steps clear 2:1 contrast on SURFACE: 2.06 and 2.37); controls in gray.
+POWER_PANELS = [
+    ("Bottlenecks that lower D", [("weak negative", "#86b6ef"), ("old moderate", "#3987e5"), ("severe", "#104281")]),
+    ("Bottlenecks that raise D", [("weak positive", "#ee8a89"), ("moderate positive", "#e34948"),
+                                  ("most positive", "#8c1d1d")]),
+]
+POWER_CONTROLS = [("no effect", INK_2, "s"), ("ancient", MUTED, "D")]
+
+
+def power_vs_loci(rows, out):
+    """Power (+/- 2 SE) against the number of loci L (log x), one line per setting, two panels."""
+    by_setting = {}
+    for r in rows:
+        by_setting.setdefault(r["setting"], []).append(r)
+    alpha = rows[0]["alpha"]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.6), sharey=True, layout="constrained")
+    for ax, (title, series) in zip(axes, POWER_PANELS):
+        ax.axhline(alpha, color=MUTED, linewidth=1.2, linestyle="--", zorder=1,
+                   label=f"α = {alpha:g} (false positive rate)")
+        lines = [(label, color, "o", 2) for label, color in series] + \
+                [(label, color, marker, 1.2) for label, color, marker in POWER_CONTROLS]
+        for label, color, marker, width in lines:
+            rr = sorted(by_setting[label], key=lambda r: r["n_loci"])
+            x = [r["n_loci"] for r in rr]
+            y = [r["power"] for r in rr]
+            e = [2 * r["se_power"] for r in rr]
+            r0 = rr[0]
+            name = label if label in ("no effect", "ancient") else \
+                f"{label} ({fmt_num(r0['t_end'])}, {fmt_num(r0['duration'])}, {fmt_num(r0['lam'])})"
+            ax.errorbar(x, y, yerr=e, color=color, linewidth=width, marker=marker, markersize=5.5,
+                        markeredgecolor=SURFACE, markeredgewidth=0.8, elinewidth=1, capsize=0,
+                        zorder=3 if width > 1.5 else 2, label=name)
+        ax.set_xscale("log")
+        ax.set_xticks([1, 2, 5, 10, 20, 50, 100, 200, 500])
+        ax.set_xticklabels(["1", "2", "5", "10", "20", "50", "100", "200", "500"])
+        ax.minorticks_off()
+        ax.set_ylim(-0.02, 1.03)
+        ax.grid(axis="y")
+        ax.set_xlabel("number of independent loci L")
+        ax.set_title(title, color=INK)
+        ax.legend(loc="upper left", bbox_to_anchor=(0, -0.16), ncol=2, frameon=False, fontsize=8,
+                  title="setting (t_end, d, λ)", title_fontsize=8, alignment="left")
+    axes[0].set_ylabel("power (fraction of datasets that reject)")
+    r0 = rows[0]
+    fig.suptitle(f"Power of the mean-D test (two-sided, α = {alpha:g}) against the number of loci\n"
+                 f"n = {int(r0['n'])}, θ = {r0['theta']:g} per locus; {int(r0['reps']):,} datasets per point, "
+                 f"null {int(r0['null_reps']):,} per L; error bars ± 2 SE", fontsize=11, color=INK)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+def load_power(path):
+    rows = list(csv.DictReader(open(path)))
+    return [{k: (v if k == "setting" else float(v)) for k, v in r.items()} for r in rows]
+
+
 def main():
     FIGURES.mkdir(exist_ok=True)
     made = []
+    power_path = RESULTS / "power.csv"
+    if power_path.exists():
+        out = FIGURES / "power_vs_loci.png"
+        power_vs_loci(load_power(power_path), out)
+        made.append(out)
     for grid_name, path, title in [("main", RESULTS / "sweep.csv", "Main grid"),
                                    ("fine", RESULTS / "sweep_fine.csv", "Fine grid (recent bottlenecks)")]:
         base, rows = load(path)
