@@ -77,6 +77,12 @@
     .tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
     [hidden] { display: none !important; }
 
+    /* Sweep figures: full card width, height from the width/height attributes (no jump while loading) */
+    figure.card { margin: 0 0 1.25rem; }
+    figure img { display: block; width: 100%; height: auto; border-radius: 4px; }
+    figcaption { margin-top: 0.8rem; font-size: 0.92rem; color: var(--ink2); }
+    figcaption b { color: var(--ink); }
+
     @media (max-width: 560px) {
       main { padding: 1.25rem 1rem 2rem; }   /* 16px side gutter */
       .tabs a { flex: 1; text-align: center; padding: 0.5rem 0.25rem; }
@@ -168,11 +174,45 @@
   <div id="results"></div>
   </div>
 
+  <!-- Sweep: saved figures (figures/*.png, copied by build_site.sh); nothing is simulated here -->
   <div id="panel-sweep" class="tab-panel" hidden>
     <section class="card">
       <h2>Parameter sweep</h2>
-      <p class="note">Coming soon: figures from the saved parameter sweep (120 + 264 settings, 10,000 runs each).</p>
+      <p>Saved results from the parameter sweep: n = 10, θ = 10, 10,000 runs per setting, each compared
+         with a simulated constant-size baseline. Tap a figure to open it full size.</p>
     </section>
+
+    <figure class="card">
+      <a href="figures/heatmap_main.png"><img src="figures/heatmap_main.png" width="2640" height="1052" loading="lazy"
+         alt="Heatmap of mean Tajima's D over t_end and λ, one panel per duration"></a>
+      <figcaption><b>Mean Tajima's D across the main grid.</b> Each cell is one bottleneck setting (10,000 runs).
+        Colors are centred on the constant-size baseline (−0.079), not on 0: red means D above baseline, blue
+        below, and * marks a difference with |z| &gt; 3. Severe or long bottlenecks push D down to −1.2, recent
+        mild ones (t_end ≤ 0.1) push it up to +0.43, and by t_end = 10 every setting looks like a stable
+        population.</figcaption>
+    </figure>
+
+    <figure class="card">
+      <a href="figures/d_vs_lamd_fine.png"><img src="figures/d_vs_lamd_fine.png" width="1600" height="1000" loading="lazy"
+         alt="Mean Tajima's D against λ × d on a log axis, one line per t_end and duration"></a>
+      <figcaption><b>D is not monotone in bottleneck strength.</b> On the fine grid of recent bottlenecks, mean D
+        first rises above the baseline as λ × d grows, peaks, then falls far below it. What decides the sign is
+        how many lineages leave the bottleneck. When several leave (about 3–6), the tree loses mostly its short
+        tip branches and D &gt; 0. When only 1–2 leave, the tree is star-like and D &lt; 0. The more recent the
+        bottleneck, the higher the peak (+0.43 at t_end = 0.01), and curves for different durations nearly
+        overlap, so λ × d sets the strength.</figcaption>
+    </figure>
+
+    <figure class="card">
+      <a href="figures/sfs_ratio.png"><img src="figures/sfs_ratio.png" width="1800" height="1300" loading="lazy"
+         alt="Mean SFS divided by θ / i for four settings, bottleneck against the constant-size baseline"></a>
+      <figcaption><b>The site frequency spectrum relative to a stable population.</b> Each point is the mean number
+        of sites where i of the 10 samples carry the derived allele, divided by its constant-size expectation
+        θ / i, so 1 means no change. In the most positive setting (top right), singletons fall to 0.30 of
+        expected and the ratio rises toward 1 at higher i, never above it. So D &gt; 0 comes from losing rare
+        variants, not from gaining intermediate ones. In the most negative setting (bottom left), almost all
+        variation is lost, and what remains is mostly singletons: the star-like tree that gives D &lt; 0.</figcaption>
+    </figure>
   </div>
 
   <div id="panel-detect" class="tab-panel" hidden>
