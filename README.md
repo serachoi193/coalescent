@@ -1,4 +1,4 @@
-**Live app:** https://coalescent.onrender.com/ (runs the repo's own tested `simulator.py` and `stats.py` in your browser)
+**Live app:** https://coalescent.onrender.com/ (three tabs: **Explore** runs the repo's own tested `simulator.py` and `stats.py` in your browser, **Sweep** shows the parameter-sweep figures, **Detect** shows how many loci it takes to detect each bottleneck)
 
 # coalescent
 
@@ -58,9 +58,30 @@ Caveat: in very recent, strong settings up to 47% of runs have S = 0. D is undef
 
 The other figures (`heatmap_fine.png`, `d_vs_lamd_main.png`) are in `figures/`.
 
+## Detection power
+
+How many independent loci does it take to detect each bottleneck with Tajima's D? One locus gives a noisy D (SD about 0.9), so a dataset here is **L independent loci** (n = 10, theta = 10 each). The test averages D over the loci with S > 0 and calls a bottleneck detected when that average falls outside the middle 95% of the same average under constant size (a simulated null with the same n, theta and L). **Power** is the fraction of 2,000 datasets in which the bottleneck is detected.
+
+![Power vs number of loci](figures/power_vs_loci.png)
+*Power (± 2 SE) against the number of loci (log scale), one line per setting; dashed line = 0.05, the rate of detection by chance. Left: bottlenecks that lower D; right: bottlenecks that raise D; gray: no-effect and ancient controls.*
+
+| setting (t_end, duration, lam) | shift in mean D | loci for about 90% power |
+|---|---|---|
+| severe (0.1, 0.05, 100) | -1.14 | about 5 |
+| most positive D (0.01, 0.01, 50) | +0.43 | about 50 |
+| old moderate (1, 0.1, 100) | -0.23 | about 200 |
+| moderate positive (0.01, 0.01, 5) | +0.12 | about 500 (power 0.86) |
+| weak negative (1, 0.1, 5) / weak positive (0.1, 0.1, 2) | -0.06 / +0.04 | not reached (0.43 / 0.27 at 500) |
+| ancient (10, 0.1, 50) | about 0 | never above chance |
+
+- **One locus rarely detects anything**, and the loci needed span two orders of magnitude. Each curve has the same S shape, shifted along the x-axis: the SE of mean D shrinks like 1/sqrt(L), so half the shift needs about 4 times the loci.
+- **The shift relative to D's spread matters, not the shift alone.** The old moderate bottleneck also makes D less variable (SD 0.67 vs 0.89), so with 1-5 loci it is detected *less* often than no bottleneck at all (power 0.009 at L = 1, below 0.05).
+- **Calibration:** with no bottleneck (lam = 1, d = 0), power stays at 0.037-0.055 for every L, with rejections split evenly between the two tails.
+- **Caveat:** these loci are independent by construction. Linked loci in a real genome share part of their history and carry less information, so real data would need more loci than shown here.
+
 ## Validation
 
-Every analytic check is a test in `tests/` (606 tests).
+Every analytic check is a test in `tests/` (615 tests).
 
 **Against exact values (constant size).** z-tests against theory for the mean TMRCA (n = 2, 10, 50), total branch length, the mean and variance of S, each SFS class (theta/i), π and theta_W. All |z| < 3.
 
@@ -93,6 +114,8 @@ Every analytic check is a test in `tests/` (606 tests).
 
 Each broke the tests it should. Time statistics catch length errors; D and the SFS catch tree-shape errors.
 
+**Detection power.** A no-effect bottleneck must be detected in about 5% of datasets, about 2.5% in each tail (checked per tail, because a one-sided cutoff also gives 5% in total). Mutation tests: a one-sided cutoff and a null built with the wrong number of loci both fail it.
+
 **Method notes.**
 - The textbook chi-square p-value on pooled SFS counts is invalid: sites in one run share a tree, so the counts are overdispersed. We keep the statistic and get p by permuting whole runs.
 - In the sweep a setting counts as different at |z| > 3, and borderline settings were rerun with a new seed.
@@ -109,20 +132,21 @@ python3 -m venv .venv
 ## Run the tests
 
 ```bash
-.venv/bin/python -m pytest                 # all 606 tests, about 90 s
-.venv/bin/python -m pytest -m "not slow"   # 535 tests, about 10 s (skips the msprime comparisons)
+.venv/bin/python -m pytest                 # all 615 tests, about 95 s
+.venv/bin/python -m pytest -m "not slow"   # 544 tests, about 10 s (skips the msprime comparisons)
 ```
 
-## Run the sweep and figures
+## Run the sweep, power analysis and figures
 
 ```bash
 .venv/bin/python -m coalescent.sweep                  # main grid, 120 settings -> results/sweep.csv (about 70 s)
 .venv/bin/python -m coalescent.sweep --grid replicate # 9 borderline settings, new seed -> results/sweep_replicate.csv
 .venv/bin/python -m coalescent.sweep --grid fine      # 264 recent settings -> results/sweep_fine.csv (about 160 s)
+.venv/bin/python -m coalescent.power                  # 8 settings x 9 values of L -> results/power.csv (about 17 min)
 .venv/bin/python -m coalescent.figures                # reads results/, writes figures/
 ```
 
-Each grid has a fixed seed, so rerunning reproduces the CSVs exactly. The CSVs are committed, so `figures` works without rerunning the sweep.
+Each run has a fixed seed, so rerunning reproduces the CSVs exactly. The CSVs are committed, so `figures` works without rerunning anything. For a quick power pilot: `.venv/bin/python -m coalescent.power --reps 100 --null-reps 100 --out results/power_pilot.csv`.
 
 Other entry points:
 - `.venv/bin/python demo.py`: constant-size check, simulated vs expected S, π, theta_W and D.
@@ -131,13 +155,13 @@ Other entry points:
 ## Run the app locally
 
 ```bash
-bash build_site.sh                      # copies web/index.html + the 5 Python files it needs into site/
+bash build_site.sh                      # copies web/index.html, the 5 Python files it needs, 3 figures and power.csv into site/
 python3 -m http.server 8000 -d site     # then open http://localhost:8000
 ```
 
 Open it through the server, not as `file://`: browsers block the page from fetching the Python files there.
 
-The app is a static page. It uses [Pyodide](https://pyodide.org) (Python compiled to WebAssembly) to run `coalescent/simulator.py`, `stats.py`, `sweep.py` and `web.py` in the browser. The server only serves files.
+The app is a static page. The Explore tab uses [Pyodide](https://pyodide.org) (Python compiled to WebAssembly) to run `coalescent/simulator.py`, `stats.py`, `sweep.py` and `web.py` in the browser. The Sweep and Detect tabs show saved results (nothing is simulated there). The server only serves files.
 
 ## Layout
 
@@ -147,7 +171,8 @@ The app is a static page. It uses [Pyodide](https://pyodide.org) (Python compile
 | `coalescent/stats.py` | SFS, S, π, theta_W, Tajima's D |
 | `coalescent/reference.py`, `compare.py` | msprime conversion and comparison |
 | `coalescent/sweep.py`, `figures.py` | parameter sweep and figures |
+| `coalescent/power.py` | detection power across numbers of loci |
 | `coalescent/web.py` | what the app calls: input checks, bottleneck vs baseline |
 | `web/index.html`, `build_site.sh` | the app page and its build |
 | `tests/` | all tests |
-| `results/`, `figures/` | sweep output and figures |
+| `results/`, `figures/` | sweep and power output, figures |
