@@ -83,3 +83,27 @@ def test_run_grid_format_reproducible_and_csv(tmp_path):
     written = list(csv.DictReader(open(path)))
     assert list(written[0]) == CSV_FIELDS and len(written) == 4
     assert written[0]["seed"] == "5" and written[0]["setting"] == "no effect"
+
+
+def test_saved_power_csv_matches_what_the_detect_tab_reads():
+    """web/index.html (Detect tab) reads results/power.csv: its setting labels and columns must match.
+
+    Guards the page against a rerun of coalescent.power with renamed settings or columns.
+    """
+    import csv
+    import re
+    from pathlib import Path
+
+    from coalescent.power import N_LOCI, SETTINGS
+    rows = list(csv.DictReader(open(Path("results/power.csv"))))
+    used = {"setting", "t_end", "duration", "lam", "n_loci", "power", "se_power", "frac_low", "frac_high"}
+    assert used <= set(rows[0])
+    assert len(rows) == len(SETTINGS) * len(N_LOCI)
+    csv_labels = list(dict.fromkeys(r["setting"] for r in rows))
+    page = Path("web/index.html").read_text()
+    page_labels = re.findall(r'\["([a-z ]+)", "(?:Lower D|Raise D|Controls)"', page)
+    assert sorted(page_labels) == sorted(csv_labels) == sorted(label for label, _ in SETTINGS)
+    for r in rows:
+        p, se = float(r["power"]), float(r["se_power"])
+        assert 0 <= p <= 1 and abs(p - float(r["frac_low"]) - float(r["frac_high"])) < 1e-12
+        assert abs(se - (p * (1 - p) / int(r["reps"])) ** 0.5) < 1e-12

@@ -83,9 +83,29 @@
     figcaption { margin-top: 0.8rem; font-size: 0.92rem; color: var(--ink2); }
     figcaption b { color: var(--ink); }
 
+    /* Detect: checkboxes double as the legend (swatch = line color) */
+    .detect-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem 1rem; margin: 0 0 0.8rem; }
+    .detect-controls fieldset legend { font-size: 0.85rem; color: var(--ink2); }
+    .detect-controls label { flex-direction: row; align-items: flex-start; gap: 0.4rem; font-size: 0.86rem;
+                             line-height: 1.3; margin-bottom: 0.3rem; cursor: pointer; }
+    .detect-controls input { width: auto; padding: 0; margin: 0.15rem 0 0; accent-color: var(--accent); }
+    .swatch { display: inline-block; width: 0.9rem; height: 0.22rem; border-radius: 2px; background: var(--c);
+              vertical-align: 0.2rem; margin-right: 0.3rem; }
+    .swatch.dashed { background: repeating-linear-gradient(90deg, var(--ink2) 0 4px, transparent 4px 7px); }
+    .detect-controls .sub { color: var(--ink2); font-size: 0.78rem; }
+    .alpha-key { font-size: 0.86rem; color: var(--ink2); margin: 0 0 0.4rem; }
+    .readout { font-size: 0.9rem; min-height: 2.6em; margin: 0.4rem 0 0.6rem; font-variant-numeric: tabular-nums; }
+    svg.plot .pt-hit { cursor: pointer; }
+    details summary { cursor: pointer; font-size: 0.9rem; color: var(--accent); font-weight: 600; margin-bottom: 0.4rem; }
+    #detect-table th, #detect-table td { font-size: 0.82rem; padding: 0.3rem 0.45rem; }
+
     @media (max-width: 560px) {
       main { padding: 1.25rem 1rem 2rem; }   /* 16px side gutter */
       .tabs a { flex: 1; text-align: center; padding: 0.5rem 0.25rem; }
+      /* phones: two checkboxes per row, no parameter line (tapping a point shows it), so the chart stays near the top */
+      .detect-controls { grid-template-columns: 1fr; gap: 0.2rem; }
+      .detect-controls fieldset { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.5rem; }
+      .detect-controls .sub { display: none; }
       h1 { font-size: 1.45rem; }
       .card { padding: 1rem; }
       .fields { grid-template-columns: 1fr 1fr; }
@@ -215,10 +235,44 @@
     </figure>
   </div>
 
+  <!-- Detect: power vs number of loci from results/power.csv (copied by build_site.sh); nothing is simulated here -->
   <div id="panel-detect" class="tab-panel" hidden>
     <section class="card">
-      <h2>Detection power</h2>
-      <p class="note">Coming soon: how many independent loci are needed to detect each bottleneck with Tajima's D.</p>
+      <h2>How many loci does it take to detect a bottleneck?</h2>
+      <p>One locus gives a noisy Tajima's D (SD about 0.9), so a single locus rarely tells a bottleneck apart
+         from a stable population. Real studies sample many independent loci, so here a dataset is
+         <b>L independent loci</b> (n = 10, θ = 10 each). The test averages D over the loci and calls a
+         bottleneck <b>detected</b> when that average falls outside the middle 95% of the same average under
+         constant size.</p>
+      <p><b>Power</b> is the fraction of 2,000 simulated datasets in which the bottleneck is detected. With no
+         bottleneck this still happens 5% of the time by chance (the dashed line), so a curve near it means the
+         test cannot see that bottleneck.</p>
+    </section>
+
+    <section class="card">
+      <h2>Power against the number of loci</h2>
+      <div id="detect-controls" class="detect-controls"></div>
+      <div id="detect-chart"><p class="note">Loading results...</p></div>
+      <p id="detect-readout" class="readout" aria-live="polite">Hover over or tap a point to see its values.</p>
+      <details id="detect-table-wrap">
+        <summary>Show the numbers</summary>
+        <div class="table-wrap" id="detect-table"></div>
+      </details>
+      <p class="note">Log x-axis. Bars: &plusmn; 2 SE (binomial, 2,000 datasets per point; often smaller than the dot).
+         Each L has its own constant-size null of 5,000 datasets, shared by every setting at that L.</p>
+    </section>
+
+    <section class="card">
+      <h2>Takeaway</h2>
+      <p>Detecting a bottleneck takes anywhere from a handful to hundreds of loci. A severe, recent bottleneck is
+         detected about 90% of the time with 5 loci; the bottleneck with the most positive D needs about 50, an
+         old moderate one about 200, and a mild recent one about 500. The weakest settings stay below 50% even
+         at 500 loci, and an ancient bottleneck is never detected.</p>
+      <p>The size of the shift in D is not the whole story: what matters is the shift relative to D's spread.
+         The old moderate bottleneck also makes D less variable, so with 1–5 loci it is detected <i>less</i>
+         often than no bottleneck at all (below the dashed line).</p>
+      <p class="note">These loci are independent by construction. Linked loci in a real genome share part of their
+         history and carry less information, so real data would need more loci than shown here.</p>
     </section>
   </div>
 </main>
@@ -441,6 +495,158 @@
 
     window.addEventListener("hashchange", showTab);
     showTab();
+  </script>
+
+  <script>
+    // ---------- Detect tab: power vs number of loci (from results/power.csv) ----------
+    // Separate from Explore's script on purpose: its own sizes and helpers, so Explore is untouched.
+    // Drawn only while the tab is visible (a hidden panel has width 0), and redrawn on resize.
+    const DETECT = {
+      // [csv label, group, color, marker, checked by default]; colors match figures/power_vs_loci.png
+      settings: [
+        ["weak negative", "Lower D", "#86b6ef", "circle", false],
+        ["old moderate", "Lower D", "#3987e5", "circle", true],
+        ["severe", "Lower D", "#104281", "circle", true],
+        ["weak positive", "Raise D", "#ee8a89", "circle", false],
+        ["moderate positive", "Raise D", "#e34948", "circle", true],
+        ["most positive", "Raise D", "#8c1d1d", "circle", true],
+        ["no effect", "Controls", "#52514e", "square", true],
+        ["ancient", "Controls", "#8a8984", "diamond", false],
+      ],
+      rows: null,        // parsed CSV rows, set on first show
+      selected: null,    // key "setting|L" of the highlighted point
+      M: { left: 56, right: 16, top: 14, bottom: 44 },
+    };
+    const detectPanel = document.getElementById("panel-detect");
+    const detectChart = document.getElementById("detect-chart");
+    const detectReadout = document.getElementById("detect-readout");
+    const f3 = (x) => x.toFixed(3);
+
+    // Minimal CSV parser for power.csv (no quoted fields; numbers except "setting"); \r\n or \n.
+    function parsePowerCsv(text) {
+      const lines = text.trim().split(/\r?\n/);
+      const head = lines[0].split(",");
+      return lines.slice(1).map((line) => {
+        const cells = line.split(",");
+        if (cells.length !== head.length) throw new Error("bad row in power.csv: " + line);
+        return Object.fromEntries(head.map((h, i) => [h, h === "setting" ? cells[i] : Number(cells[i])]));
+      });
+    }
+
+    function settingName(r) {
+      if (r.setting === "no effect") return "no effect (λ = 1)";
+      if (r.setting === "ancient") return `ancient (${r.t_end}, ${r.duration}, ${r.lam})`;
+      return `${r.setting} (${r.t_end}, ${r.duration}, ${r.lam})`;
+    }
+
+    function buildControls() {
+      const first = (label) => DETECT.rows.find((r) => r.setting === label);
+      const groups = ["Lower D", "Raise D", "Controls"];
+      document.getElementById("detect-controls").innerHTML = groups.map((g) => `
+        <fieldset><legend>${{ "Lower D": "Bottlenecks that lower D", "Raise D": "Bottlenecks that raise D", Controls: "Controls" }[g]}</legend>
+          ${DETECT.settings.filter((s) => s[1] === g).map(([label, , color, , on]) => {
+            const r = first(label);
+            const sub = label === "no effect" ? "λ 1, d 0" : `t_end ${r.t_end}, d ${r.duration}, λ ${r.lam}`;
+            return `<label><input type="checkbox" data-setting="${label}" ${on ? "checked" : ""}>
+              <span><span class="swatch" style="--c: ${color}"></span>${label}<br><span class="sub">${sub}</span></span></label>`;
+          }).join("")}
+        </fieldset>`).join("") +
+        `<p class="alpha-key" style="grid-column: 1 / -1"><span class="swatch dashed"></span>α = 0.05: detected by chance with no bottleneck</p>`;
+      document.getElementById("detect-controls").addEventListener("change", () => { DETECT.selected = null; drawDetect(); });
+    }
+
+    function buildTable() {
+      const Ls = [...new Set(DETECT.rows.map((r) => r.n_loci))];
+      const body = DETECT.settings.map(([label]) => {
+        const rr = DETECT.rows.filter((r) => r.setting === label);
+        return `<tr><td>${label}</td>${rr.map((r) => `<td>${r.power.toFixed(2)}</td>`).join("")}</tr>`;
+      }).join("");
+      document.getElementById("detect-table").innerHTML = `<table>
+        <tr><th>setting \\ L</th>${Ls.map((L) => `<th>${L}</th>`).join("")}</tr>${body}</table>`;
+    }
+
+    function marker(shape, cx, cy, r, color) {
+      if (shape === "square") return `<rect x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" fill="${color}" stroke="#fff" stroke-width="1.5"/>`;
+      if (shape === "diamond") return `<path d="M${cx},${cy - r * 1.3} L${cx + r * 1.3},${cy} L${cx},${cy + r * 1.3} L${cx - r * 1.3},${cy} Z" fill="${color}" stroke="#fff" stroke-width="1.5"/>`;
+      return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" stroke="#fff" stroke-width="1.5"/>`;
+    }
+
+    function drawDetect() {
+      if (!DETECT.rows || detectPanel.hidden) return;
+      const narrow = detectChart.clientWidth < 500;
+      const W = narrow ? 400 : 640, H = narrow ? 340 : 320, M = DETECT.M;
+      const Ls = [...new Set(DETECT.rows.map((r) => r.n_loci))];
+      const lx0 = Math.log10(Ls[0] / 1.25), lx1 = Math.log10(Ls[Ls.length - 1] * 1.25);
+      const x = (L) => M.left + (Math.log10(L) - lx0) / (lx1 - lx0) * (W - M.left - M.right);
+      const y = (p) => H - M.bottom - p * (H - M.top - M.bottom);
+      const b = H - M.bottom;
+      // Frame: horizontal grid at 0, 0.2, ..., 1; x labels at each L; axis titles
+      let s = [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => `<line x1="${M.left}" x2="${W - M.right}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>
+        <text x="${M.left - 6}" y="${y(t) + 4}" text-anchor="end">${t}</text>`).join("");
+      s += Ls.map((L) => `<text x="${x(L)}" y="${b + 16}" text-anchor="middle">${L}</text>`).join("");
+      s += `<line x1="${M.left}" x2="${W - M.right}" y1="${b}" y2="${b}" stroke="var(--ink2)"/>
+        <text x="${(M.left + W - M.right) / 2}" y="${H - 6}" text-anchor="middle">number of independent loci L (log scale)</text>
+        <text transform="translate(14 ${(M.top + b) / 2}) rotate(-90)" text-anchor="middle">power</text>
+        <line x1="${M.left}" x2="${W - M.right}" y1="${y(0.05)}" y2="${y(0.05)}" stroke="var(--ink2)" stroke-dasharray="5 4"/>`;
+      const on = new Set([...document.querySelectorAll("#detect-controls input:checked")].map((i) => i.dataset.setting));
+      let hits = "";
+      for (const [label, , color, shape] of DETECT.settings) {
+        if (!on.has(label)) continue;
+        const rr = DETECT.rows.filter((r) => r.setting === label).sort((a, c) => a.n_loci - c.n_loci);
+        const isControl = shape !== "circle";
+        s += `<polyline points="${rr.map((r) => `${x(r.n_loci)},${y(r.power)}`).join(" ")}" fill="none" stroke="${color}"
+                stroke-width="${isControl ? 1.5 : 2}" stroke-linejoin="round" data-line="${label}"/>`;
+        for (const r of rr) {
+          const cx = x(r.n_loci), lo = y(Math.max(0, r.power - 2 * r.se_power)), hi = y(Math.min(1, r.power + 2 * r.se_power));
+          if (hi < lo - 0.5) s += `<line x1="${cx}" x2="${cx}" y1="${lo}" y2="${hi}" stroke="${color}" stroke-width="1.5"/>`;
+          const key = `${label}|${r.n_loci}`;
+          if (key === DETECT.selected) s += `<circle cx="${cx}" cy="${y(r.power)}" r="8.5" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+          s += marker(shape, cx, y(r.power), isControl ? 3.8 : 4.5, color);
+          hits += `<circle class="pt-hit" cx="${cx}" cy="${y(r.power)}" r="11" fill="transparent" data-key="${key}"/>`;
+        }
+      }
+      detectChart.innerHTML = `<svg class="plot" viewBox="0 0 ${W} ${H}" role="img"
+          aria-label="Power against number of loci, one line per selected setting">${s}${hits}</svg>`;
+    }
+
+    // Hover (mouse) or tap (touch): show the point's values below the chart and ring it.
+    function selectPoint(event) {
+      const t = event.target.closest(".pt-hit");
+      if (!t || t.dataset.key === DETECT.selected) return;
+      DETECT.selected = t.dataset.key;
+      const [label, L] = t.dataset.key.split("|");
+      const r = DETECT.rows.find((q) => q.setting === label && q.n_loci === Number(L));
+      const control = label === "no effect" || label === "ancient";   // their tail split is chance, not a direction
+      const side = control ? "" : r.frac_high > r.frac_low ? "mostly above the null (D raised)" :
+                   r.frac_low > r.frac_high ? "mostly below the null (D lowered)" : "";
+      detectReadout.innerHTML = `<b>${settingName(r)}, L = ${r.n_loci}</b>: power ${f3(r.power)} &plusmn; ${f3(2 * r.se_power)} (2 SE);
+        rejected below ${f3(r.frac_low)}, above ${f3(r.frac_high)}${side ? ", " + side : ""}.`;
+      drawDetect();
+    }
+    detectChart.addEventListener("pointerover", selectPoint);
+    detectChart.addEventListener("click", selectPoint);
+
+    async function showDetect() {
+      if (detectPanel.hidden) return;
+      if (!DETECT.rows) {
+        try {
+          const res = await fetch("results/power.csv");
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          DETECT.rows = parsePowerCsv(await res.text());
+          buildControls();
+          buildTable();
+        } catch (err) {
+          detectChart.innerHTML = `<p class="note" style="color: var(--error)">Could not load results/power.csv: ${err.message}</p>`;
+          return;
+        }
+      }
+      drawDetect();
+    }
+
+    let detectResize;
+    window.addEventListener("resize", () => { clearTimeout(detectResize); detectResize = setTimeout(drawDetect, 150); });
+    window.addEventListener("hashchange", showDetect);   // registered after showTab's, so the panel is already shown
+    showDetect();
   </script>
 </body>
 </html>
