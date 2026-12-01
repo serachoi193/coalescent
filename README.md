@@ -1,3 +1,5 @@
+**Live app:** https://coalescent.onrender.com/ (runs the repo's own tested `simulator.py` and `stats.py` in your browser)
+
 # coalescent
 
 A coalescent simulator for studying how population bottlenecks shape the site frequency spectrum (SFS) and Tajima's D.
@@ -5,7 +7,6 @@ A coalescent simulator for studying how population bottlenecks shape the site fr
 
 > Course project developed with [Claude Code](https://claude.com/claude-code) assistance.
 
-- **Live app:** https://coalescent.onrender.com/ (runs the repo's own tested `simulator.py` and `stats.py` in your browser)
 - **Video:** _link coming soon_
 
 ## Question
