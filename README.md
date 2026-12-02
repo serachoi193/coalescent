@@ -7,7 +7,7 @@ A coalescent simulator for studying how population bottlenecks shape the site fr
 
 > Course project developed with [Claude Code](https://claude.com/claude-code) assistance.
 
-- **Video:** _link coming soon_
+- **Video (under 5 min):** https://drive.google.com/file/d/1w6-vLSVHmjjnPTxbyJxIlXs_byUf7XGn/view?usp=sharing
 
 ## Question
 
